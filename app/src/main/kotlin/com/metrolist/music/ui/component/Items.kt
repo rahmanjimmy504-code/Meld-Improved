@@ -1206,6 +1206,7 @@ fun YouTubeListItem(
                     joinByBullet(
                         item.author?.let { ArtistNameAliases.resolve(artistNameAliases, it.id, it.name) },
                         makeTimeString(item.duration?.times(1000L)),
+                        item.publishDateText,
                     )
             },
             badges = badges,
@@ -1297,7 +1298,7 @@ fun YouTubeGridItem(
             is ArtistItem -> null
             is PlaylistItem -> joinByBullet(item.author?.let { ArtistNameAliases.resolve(artistNameAliases, it.id, it.name) }, item.songCountText)
             is PodcastItem -> joinByBullet(item.author?.let { ArtistNameAliases.resolve(artistNameAliases, it.id, it.name) }, item.episodeCountText)
-            is EpisodeItem -> joinByBullet(item.author?.let { ArtistNameAliases.resolve(artistNameAliases, it.id, it.name) }, makeTimeString(item.duration?.times(1000L)))
+            is EpisodeItem -> joinByBullet(item.author?.let { ArtistNameAliases.resolve(artistNameAliases, it.id, it.name) }, makeTimeString(item.duration?.times(1000L)), item.publishDateText)
         }
         if (subtitle != null) {
             Text(

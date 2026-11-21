@@ -114,7 +114,8 @@ sealed class CachedItem {
         val explicit: Boolean = false,
         val author: CachedArtist? = null,
         val album: CachedAlbum? = null,
-        val duration: Int? = null
+        val duration: Int? = null,
+        val publishDateText: String? = null
     ) : CachedItem()
 }
 
@@ -253,6 +254,7 @@ private fun CachedItem.toYTItem(): YTItem {
             author = author?.let { com.metrolist.innertube.models.Artist(it.name, it.id) },
             podcast = album?.let { com.metrolist.innertube.models.Album(it.name, it.id) },
             duration = duration,
+            publishDateText = publishDateText,
             endpoint = null,
         )
     }
@@ -310,6 +312,7 @@ private fun YTItem.toCachedItem(): CachedItem {
             author = author?.let { CachedArtist(it.name, it.id) },
             album = podcast?.let { CachedAlbum(it.name, it.id) },
             duration = duration,
+            publishDateText = publishDateText,
         )
     }
 }
