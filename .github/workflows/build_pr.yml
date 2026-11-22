@@ -213,7 +213,9 @@ jobs:
           # gets what is left.
           for log in gradle-build.log gradle-tests.log gradle-izzy.log; do
             [ -f "$log" ] || continue
-            errors=$(grep -E "^e: |^w: .*error|FAILED|What went wrong|Caused by:|Could not (resolve|compile|create)|Execution failed for" "$log" | head -n 6)
+            # -A6 so the line *after* "What went wrong:" (which is where Gradle puts the
+            # actual cause) comes along with it.
+            errors=$(grep -A6 -E "^e: |What went wrong:|Caused by:|Execution failed for|Could not (resolve|compile|create)" "$log" | head -n 40)
             if [ -n "$errors" ]; then
               emit "$errors"
               break
