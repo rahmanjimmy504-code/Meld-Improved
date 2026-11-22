@@ -84,30 +84,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.metrolist.music.LocalDatabase
 import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
-import com.metrolist.music.constants.AiProviderKey
-import com.metrolist.music.constants.AiSystemPromptKey
-import com.metrolist.music.constants.DeeplApiKey
-import com.metrolist.music.constants.DeeplFormalityKey
 import com.metrolist.music.constants.LyricsClickKey
 import com.metrolist.music.constants.LyricsRomanizeAsMainKey
 import com.metrolist.music.constants.LyricsRomanizeCyrillicByLineKey
 import com.metrolist.music.constants.LyricsRomanizeList
 import com.metrolist.music.constants.LyricsTextPositionKey
-import com.metrolist.music.constants.OpenRouterApiKey
-import com.metrolist.music.constants.OpenRouterBaseUrlKey
-import com.metrolist.music.constants.OpenRouterDefaultBaseUrl
-import com.metrolist.music.constants.OpenRouterDefaultModel
-import com.metrolist.music.constants.OpenRouterModelKey
+import com.metrolist.music.constants.LyricsTextSizeKey
 import com.metrolist.music.constants.PlayerBackgroundStyle
 import com.metrolist.music.constants.PlayerBackgroundStyleKey
 import com.metrolist.music.constants.RespectAgentPositioningKey
 import com.metrolist.music.constants.ShowIntervalIndicatorKey
-import com.metrolist.music.constants.TranslateLanguageKey
-import com.metrolist.music.constants.TranslateModeKey
 import com.metrolist.music.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
 import com.metrolist.music.lyrics.LyricsTranslationHelper
 import com.metrolist.music.lyrics.LyricsUtils.findActiveLineIndices
@@ -122,8 +111,6 @@ import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import com.metrolist.music.viewmodels.LyricsViewModel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -135,6 +122,13 @@ private val LYRICS_ITEM_FALLBACK_HEIGHT_DP = 68.dp
 private val LYRICS_ITEM_GAP_DP = 16.dp
 private val LYRICS_FADE_TOP_DP = 130.dp
 private val LYRICS_FADE_BOTTOM_DP = 160.dp
+
+/**
+ * The experimental view has always rendered lyrics larger than the classic one. Scaling the
+ * user's `lyricsTextSize` preference keeps that look (24sp default → 36sp) while making the
+ * preference actually do something here, which it previously did not.
+ */
+private const val LYRICS_TEXT_SCALE = 1.5f
 private const val LYRICS_STAGGER_DELAY_PER_DISTANCE = 20
 private const val LYRICS_STAGGER_DELAY_MAX_MS = 200
 private const val LYRICS_PREVIEW_TIME = 8000L
@@ -152,7 +146,6 @@ fun ExperimentalLyrics(
     lyricsViewModel: LyricsViewModel = hiltViewModel()
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
-    val database = LocalDatabase.current
     val density = LocalDensity.current
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -166,17 +159,6 @@ fun ExperimentalLyrics(
     val romanizeCyrillicByLine by rememberPreference(LyricsRomanizeCyrillicByLineKey, false)
     val respectAgentPositioning by rememberPreference(RespectAgentPositioningKey, true)
     val showIntervalIndicator by rememberPreference(ShowIntervalIndicatorKey, true)
-    
-    // AI Translation Preferences
-    val openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
-    val deeplApiKey by rememberPreference(DeeplApiKey, "")
-    val aiProvider by rememberPreference(AiProviderKey, "OpenRouter")
-    val openRouterBaseUrl by rememberPreference(OpenRouterBaseUrlKey, OpenRouterDefaultBaseUrl)
-    val openRouterModel by rememberPreference(OpenRouterModelKey, OpenRouterDefaultModel)
-    val translateLanguage by rememberPreference(TranslateLanguageKey, "en")
-    val translateMode by rememberPreference(TranslateModeKey, "Literal")
-    val deeplFormality by rememberPreference(DeeplFormalityKey, "default")
-    val aiSystemPrompt by rememberPreference(AiSystemPromptKey, "")
     
     val scope = rememberCoroutineScope()
 
@@ -229,71 +211,13 @@ fun ExperimentalLyrics(
     val isSynced = remember(lyrics) { lyricsTextLooksSynced(lyrics) }
     val hasWordTimings = remember(lines) { lines.any { it.words?.isNotEmpty() == true } }
 
-    DisposableEffect(Unit) {
-        LyricsTranslationHelper.setCompositionActive(true)
-        onDispose {
-            LyricsTranslationHelper.setCompositionActive(false)
-            LyricsTranslationHelper.cancelTranslation()
-        }
-    }
-    
-    LaunchedEffect(lines, lyricsEntity, translateLanguage, translateMode) {
-        if (lines.isNotEmpty() && lyricsEntity != null) {
-            LyricsTranslationHelper.loadTranslationsFromDatabase(
-                lyrics = lines,
-                lyricsEntity = lyricsEntity,
-                targetLanguage = translateLanguage,
-                mode = translateMode
-            )
-        }
-    }
-    
-    LaunchedEffect(
-        showLyrics, 
-        lines, 
-        aiProvider, 
-        openRouterApiKey, 
-        deeplApiKey, 
-        openRouterBaseUrl, 
-        openRouterModel, 
-        translateLanguage, 
-        translateMode,
-        deeplFormality,
-        aiSystemPrompt,
-        currentSong,
-        database
-    ) {
-        LyricsTranslationHelper.manualTrigger.collectLatest {
-            val effectiveApiKey = if (aiProvider == "DeepL") deeplApiKey else openRouterApiKey
-            if (showLyrics && lines.isNotEmpty() && effectiveApiKey.isNotBlank()) {
-                LyricsTranslationHelper.translateLyrics(
-                    lyrics = lines,
-                    targetLanguage = translateLanguage,
-                    apiKey = openRouterApiKey,
-                    baseUrl = openRouterBaseUrl,
-                    model = openRouterModel,
-                    mode = translateMode,
-                    scope = scope,
-                    context = context,
-                    provider = aiProvider,
-                    deeplApiKey = deeplApiKey,
-                    deeplFormality = deeplFormality,
-                    useStreaming = true,
-                    songId = currentSong?.id ?: "",
-                    database = database,
-                    systemPrompt = aiSystemPrompt,
-                )
-            } else if (effectiveApiKey.isBlank()) {
-                Toast.makeText(context, context.getString(R.string.ai_api_key_required), Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    
-    LaunchedEffect(lines) {
-        LyricsTranslationHelper.clearTranslationsTrigger.collectLatest {
-            lines.forEach { it.translatedTextFlow.value = null }
-        }
-    }
+    // Single source of truth for translation, shared with OriginalLyrics.
+    val translationState =
+        rememberLyricsTranslationUiState(
+            lines = lines,
+            lyricsEntity = lyricsEntity,
+            showLyrics = showLyrics,
+        )
 
     val expressiveAccent = when (playerBackground) {
         PlayerBackgroundStyle.DEFAULT -> MaterialTheme.colorScheme.primary
@@ -501,8 +425,35 @@ fun ExperimentalLyrics(
         modifier = modifier.fillMaxSize().padding(bottom = 12.dp)
     ) {
         val maxHeightPx = constraints.maxHeight.toFloat()
+
+        // Lyrics text does not shrink with the window, and a 36sp line is almost a third of a
+        // 120dp pane. Cap the size so roughly four lines always fit, and derive it from the
+        // user's preference instead of the previous hard-coded 36sp, which silently ignored
+        // LyricsTextSizeKey in this view.
+        val preferredLyricsTextSize by rememberPreference(LyricsTextSizeKey, 24f)
+        val maxTextSizeForHeight = (maxHeightPx / density.density / 4.5f).coerceAtLeast(12f)
+        val effectiveLyricsTextSize =
+            (preferredLyricsTextSize * LYRICS_TEXT_SCALE)
+                .coerceAtMost(maxTextSizeForHeight)
+                .coerceAtLeast(12f)
+
         val anchorY = maxHeightPx * LYRICS_ANCHOR_RATIO
-        val lineHeightPx = with(density) { LYRICS_ITEM_FALLBACK_HEIGHT_DP.toPx() }
+        // A fixed 68dp fallback row height overshoots when the text has been scaled down for
+        // a short window, which threw off the scroll anchoring on small split-screen panes.
+        val lineHeightPx =
+            with(density) {
+                val fallback = LYRICS_ITEM_FALLBACK_HEIGHT_DP.toPx()
+                val fromText = effectiveLyricsTextSize * density.density * 1.6f
+                minOf(fallback, fromText)
+            }
+
+        // In a split-screen window the pane can be little taller than the fixed 130dp+160dp
+        // fade, which left no fully-opaque band for the active line. Scale the fades so they
+        // never exceed a third of the pane each.
+        val maxFade = with(density) { (maxHeightPx / 3f).toDp() }.coerceAtLeast(0.dp)
+        val fadeTop = minOf(LYRICS_FADE_TOP_DP, maxFade)
+        val fadeBottom = minOf(LYRICS_FADE_BOTTOM_DP, maxFade)
+
         val indicatorHeightPx = with(density) { 72.dp.toPx() }
         
         // Use a more permissive fallback for constraints to prevent "locks" if items are not measured yet
@@ -647,6 +598,12 @@ fun ExperimentalLyrics(
             modifier = Modifier.zIndex(1f).padding(top = 56.dp)
         )
 
+        LyricsTranslationConsentDialog(
+            visible = translationState.pendingConsent(),
+            onDismiss = { translationState.dismissConsent() },
+            onAccept = { translationState.acceptConsent() },
+        )
+
         if (lyrics == LYRICS_NOT_FOUND) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(text = stringResource(R.string.lyrics_not_found), fontSize = 20.sp, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.alpha(0.5f))
@@ -661,7 +618,7 @@ fun ExperimentalLyrics(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .fadingEdge(top = LYRICS_FADE_TOP_DP, bottom = LYRICS_FADE_BOTTOM_DP)
+                    .fadingEdge(top = fadeTop, bottom = fadeBottom)
                     .clipToBounds()
                     .nestedScroll(remember {
                         object : NestedScrollConnection {
@@ -775,11 +732,12 @@ fun ExperimentalLyrics(
                                         bgVisible = bgVisible, isSelected = selectedIndices.contains(index),
                                         isSelectionModeActive = isSelectionModeActive, currentPositionState = currentPositionState,
                                         lyricsOffset = (currentSong?.song?.lyricsOffset ?: 0).toLong(),
-                                        playerConnection = playerConnection, lyricsTextSize = 36f, lyricsLineSpacing = 1.3f,
+                                        playerConnection = playerConnection, lyricsTextSize = effectiveLyricsTextSize, lyricsLineSpacing = 1.3f,
                                         expressiveAccent = expressiveAccent, lyricsTextPosition = lyricsTextPosition,
                                         respectAgentPositioning = respectAgentPositioning, isAutoScrollEnabled = isAutoScrollEnabled,
                                         displayedCurrentLineIndex = deferredCurrentLineIndex, romanizeAsMain = romanizeAsMain,
                                         enabledLanguages = enabledLanguages, romanizeLyrics = currentSong?.romanizeLyrics == true,
+                                        showTranslations = translationState.showTranslations.value,
                                         onSizeChanged = { itemHeights[listIndex] = it },
                                         onClick = {
                                             if (isSelectionModeActive) {

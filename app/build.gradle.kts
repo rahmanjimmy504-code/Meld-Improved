@@ -61,6 +61,10 @@ android {
         buildConfigField("String", "LASTFM_API_KEY", "\"$lastFmKey\"")
         buildConfigField("String", "LASTFM_SECRET", "\"$lastFmSecret\"")
         buildConfigField("String", "ARCHITECTURE", "\"universal\"")
+        // On-device (ML Kit) lyrics translation. Overridden per flavour: true for foss and
+        // gms, false for izzy (the only F-Droid-compliant build, which must not pull in
+        // proprietary Play Services dependencies).
+        buildConfigField("Boolean", "OFFLINE_TRANSLATION_AVAILABLE", "false")
         buildConfigField("Long", "DISCORD_APP_ID", "1447278780795064401L")
 
         // Crash reporting target: GitHub repo (owner/name) where Issues are created,
@@ -82,6 +86,7 @@ android {
             isDefault = true
             buildConfigField("Boolean", "CAST_AVAILABLE", "false")
             buildConfigField("Boolean", "UPDATER_AVAILABLE", "true")
+            buildConfigField("Boolean", "OFFLINE_TRANSLATION_AVAILABLE", "true")
         }
 
         // GMS - Updater and gcast
@@ -89,6 +94,7 @@ android {
             dimension = "variant"
             buildConfigField("Boolean", "CAST_AVAILABLE", "true")
             buildConfigField("Boolean", "UPDATER_AVAILABLE", "true")
+            buildConfigField("Boolean", "OFFLINE_TRANSLATION_AVAILABLE", "true")
         }
 
         // IzzyOnDroid - no gcast, no updater - the ONLY F-droid compliant build
@@ -96,6 +102,8 @@ android {
             dimension = "variant"
             buildConfigField("Boolean", "CAST_AVAILABLE", "false")
             buildConfigField("Boolean", "UPDATER_AVAILABLE", "false")
+            // Intentionally absent: ML Kit is proprietary and pulls in Play Services.
+            buildConfigField("Boolean", "OFFLINE_TRANSLATION_AVAILABLE", "false")
         }
     }
 
@@ -160,6 +168,14 @@ android {
                 debugSymbolLevel = "FULL"
             }
         }
+    }
+
+    sourceSets {
+        // `src/offline` holds the ML Kit implementation shared by the two flavours that
+        // ship it. `izzy` gets no such dependency and provides a stub instead, so the
+        // F-Droid build never references proprietary code.
+        getByName("foss").kotlin.srcDir("src/offline/kotlin")
+        getByName("gms").kotlin.srcDir("src/offline/kotlin")
     }
 
     compileOptions {
@@ -307,6 +323,15 @@ dependencies {
     "gmsImplementation"(libs.media3.cast)
     "gmsImplementation"(libs.mediarouter)
     "gmsImplementation"(libs.cast.framework)
+
+    // On-device lyrics translation (ML Kit). Shipped in foss + gms, deliberately never
+    // in izzy so that the F-Droid build stays free of proprietary dependencies.
+    "fossImplementation"(libs.mlkit.translate)
+    "gmsImplementation"(libs.mlkit.translate)
+    // Language identification: ML Kit translation cannot auto-detect the source language,
+    // so the lyrics screen identifies it once instead of guessing.
+    "fossImplementation"(libs.mlkit.languageid)
+    "gmsImplementation"(libs.mlkit.languageid)
 
     implementation(libs.room.runtime)
     implementation(libs.kuromoji.ipadic)

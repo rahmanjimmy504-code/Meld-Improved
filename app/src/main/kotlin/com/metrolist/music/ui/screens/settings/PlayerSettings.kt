@@ -592,6 +592,12 @@ fun PlayerSettings(
                     },
                     onClick = { onSeekExtraSeconds(!seekExtraSeconds) }
                 ))
+                add(Material3SettingsItem(
+                    icon = painterResource(R.drawable.translate),
+                    title = { Text(stringResource(R.string.lyrics_translation)) },
+                    description = { Text(stringResource(R.string.lyrics_translation_engine_desc)) },
+                    onClick = { navController.navigate("settings/lyrics") }
+                ))
             }
         )
 

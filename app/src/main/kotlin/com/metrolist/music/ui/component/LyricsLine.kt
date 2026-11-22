@@ -136,6 +136,7 @@ internal fun LyricsLine(
     romanizeAsMain: Boolean,
     enabledLanguages: List<String>,
     romanizeLyrics: Boolean,
+    showTranslations: Boolean,
     onSizeChanged: (Int) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -289,16 +290,24 @@ internal fun LyricsLine(
                     }
                 }
                 
-                val transText by item.translatedTextFlow.collectAsStateWithLifecycle()
-                transText?.let { 
-                    Text(
-                        text = it,
-                        fontSize = 16.sp,
-                        color = expressiveAccent.copy(alpha = 0.5f),
-                        textAlign = agentTextAlign,
-                        fontWeight = FontWeight.Normal,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                // Translations are opt-in: the setting is read by the caller and passed
+                // down, so hiding them costs nothing and never deletes the cached copy.
+                if (showTranslations) {
+                    val transText by item.translatedTextFlow.collectAsStateWithLifecycle()
+                    transText?.takeIf { it.isNotBlank() }?.let { translated ->
+                        Text(
+                            text = translated,
+                            // Scale with the lyric size instead of being pinned at 16sp:
+                            // on a large-text setting 16sp read as a caption, and in a
+                            // split-screen window it was disproportionately tall.
+                            fontSize = (lyricsTextSize * 0.65f).sp,
+                            color = expressiveAccent.copy(alpha = 0.6f),
+                            textAlign = agentTextAlign,
+                            fontWeight = FontWeight.Normal,
+                            lineHeight = (lyricsTextSize * 0.65f * lyricsLineSpacing).sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                 }
             }
         }

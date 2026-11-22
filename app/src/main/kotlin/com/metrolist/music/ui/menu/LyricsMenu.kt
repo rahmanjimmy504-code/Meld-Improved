@@ -79,8 +79,6 @@ import com.metrolist.music.viewmodels.LyricsMenuViewModel
 import com.metrolist.music.constants.OpenRouterApiKey
 import com.metrolist.music.constants.DeeplApiKey
 import com.metrolist.music.constants.AiProviderKey
-import com.metrolist.music.constants.TranslateLanguageKey
-import com.metrolist.music.constants.TranslateModeKey
 import com.metrolist.music.constants.RespectAgentPositioningKey
 import com.metrolist.music.constants.ShowIntervalIndicatorKey
 import com.metrolist.music.constants.OpenRouterBaseUrlKey
@@ -88,6 +86,7 @@ import com.metrolist.music.constants.OpenRouterDefaultBaseUrl
 import com.metrolist.music.constants.OpenRouterDefaultModel
 import com.metrolist.music.constants.OpenRouterModelKey
 import com.metrolist.music.constants.DeeplFormalityKey
+import com.metrolist.music.constants.LyricsShowTranslationsKey
 import com.metrolist.music.utils.rememberPreference
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,8 +105,6 @@ fun LyricsMenu(
     val openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
     val deeplApiKey by rememberPreference(DeeplApiKey, "")
     val aiProvider by rememberPreference(AiProviderKey, "OpenRouter")
-    val translateLanguage by rememberPreference(TranslateLanguageKey, "en")
-    val translateMode by rememberPreference(TranslateModeKey, "Literal")
     val openRouterBaseUrl by rememberPreference(OpenRouterBaseUrlKey, OpenRouterDefaultBaseUrl)
     val openRouterModel by rememberPreference(OpenRouterModelKey, OpenRouterDefaultModel)
     val deeplFormality by rememberPreference(DeeplFormalityKey, "default")
@@ -115,7 +112,11 @@ fun LyricsMenu(
     var showIntervalIndicator by rememberPreference(ShowIntervalIndicatorKey, true)
 
     val hasApiKey = if (aiProvider == "DeepL") deeplApiKey.isNotBlank() else openRouterApiKey.isNotBlank()
-    
+
+    // View-only visibility switch. Hiding translations keeps the cached copy in Room.
+    val (showTranslations, onShowTranslationsChange) =
+        rememberPreference(LyricsShowTranslationsKey, false)
+
     // Observe the authoritative translation-active state from the singleton; this persists
     // correctly across menu open/close cycles and avoids the lyricsProvider() race condition.
     val hasTranslations by LyricsTranslationHelper.hasActiveTranslations.collectAsStateWithLifecycle()
@@ -474,11 +475,80 @@ fun LyricsMenu(
         item {
             Material3MenuGroup(
                 items = buildList {
-                    // Add translation toggle option if API key is configured
-                    if (hasApiKey) {
+                    // Visibility toggle. Deliberately NOT gated on a configured API key any
+                    // more: the on-device engine needs none, and hiding the entry point made
+                    // the feature undiscoverable.
+                    add(
+                        Material3MenuItemData(
+                            title = { Text(stringResource(R.string.lyrics_show_translations)) },
+                            description = { Text(stringResource(R.string.lyrics_show_translations_desc)) },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.translate),
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = { onShowTranslationsChange(!showTranslations) },
+                            trailingContent = {
+                                Switch(
+                                    checked = showTranslations,
+                                    onCheckedChange = { onShowTranslationsChange(it) },
+                                    thumbContent = {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (showTranslations) R.drawable.check else R.drawable.close
+                                            ),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                                        )
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        uncheckedThumbColor = MaterialTheme.colorScheme.primaryContainer,
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                        )
+                    )
+
+                    // Producing / discarding the translation itself is a separate action, so
+                    // hiding translations is never destructive.
+                    if (hasTranslations) {
+                        add(
+                            Material3MenuItemData(
+                                title = { Text(stringResource(R.string.lyrics_clear_translation)) },
+                                description = { Text(stringResource(R.string.lyrics_clear_translation_desc)) },
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.close),
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    lyricsProvider()?.let { lyrics ->
+                                        database.query {
+                                            upsert(LyricsTranslationHelper.clearTranslations(lyrics))
+                                        }
+                                    }
+                                    LyricsTranslationHelper.triggerClearTranslations()
+                                    onDismiss()
+                                },
+                            )
+                        )
+                    } else {
                         add(
                             Material3MenuItemData(
                                 title = { Text(stringResource(R.string.ai_lyrics_translation)) },
+                                description = {
+                                    Text(
+                                        if (hasApiKey) {
+                                            stringResource(R.string.ai_translation_literal_desc)
+                                        } else {
+                                            stringResource(R.string.lyrics_translation_need_key)
+                                        },
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.translate),
@@ -486,59 +556,13 @@ fun LyricsMenu(
                                     )
                                 },
                                 onClick = {
-                                    if (hasTranslations) {
-                                        // Remove translations
-                                        lyricsProvider()?.let { lyrics ->
-                                            val clearedLyrics = LyricsTranslationHelper.clearTranslations(lyrics)
-                                            database.query {
-                                                upsert(clearedLyrics)
-                                            }
-                                            // Resets hasActiveTranslations and clears in-memory translations
-                                            LyricsTranslationHelper.triggerClearTranslations()
-                                        }
-                                    } else {
-                                        // Trigger translation
-                                        LyricsTranslationHelper.triggerManualTranslation()
-                                    }
+                                    onShowTranslationsChange(true)
+                                    LyricsTranslationHelper.triggerManualTranslation()
                                 },
-                                trailingContent = {
-                                    Switch(
-                                        checked = hasTranslations,
-                                        onCheckedChange = { newCheckedState ->
-                                            if (newCheckedState) {
-                                                // Enable translations – hasActiveTranslations updates when done
-                                                LyricsTranslationHelper.triggerManualTranslation()
-                                            } else {
-                                                // Disable translations – triggerClearTranslations resets hasActiveTranslations
-                                                lyricsProvider()?.let { lyrics ->
-                                                    val clearedLyrics = LyricsTranslationHelper.clearTranslations(lyrics)
-                                                    database.query {
-                                                        upsert(clearedLyrics)
-                                                    }
-                                                    LyricsTranslationHelper.triggerClearTranslations()
-                                                }
-                                            }
-                                        },
-                                        thumbContent = {
-                                            Icon(
-                                                painter = painterResource(
-                                                    id = if (hasTranslations) R.drawable.check else R.drawable.close
-                                                ),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(SwitchDefaults.IconSize)
-                                            )
-                                        },
-                                        colors = SwitchDefaults.colors(
-                                            uncheckedThumbColor = MaterialTheme.colorScheme.primaryContainer,
-                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                            checkedTrackColor = MaterialTheme.colorScheme.primary
-                                        )
-                                    )
-                                }
                             )
                         )
                     }
-                    
+
                     add(
                         Material3MenuItemData(
                             title = { Text(stringResource(R.string.respect_agent_positioning)) },

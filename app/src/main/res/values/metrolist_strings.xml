@@ -688,6 +688,34 @@
     <string name="ai_error_language_required">A target language is required</string>
     <string name="ai_error_unknown">An unknown error occurred</string>
     <string name="ai_error_translation_failed">Translation failed</string>
+
+    <!-- Lyrics translation (Settings → Lyrics, and the Now Playing lyrics view) -->
+    <string name="lyrics_translation">Lyrics translation</string>
+    <string name="lyrics_show_translations">Show translations</string>
+    <string name="lyrics_show_translations_desc">Show a translated line under each original line</string>
+    <string name="lyrics_show_translations_short">Translations</string>
+    <string name="lyrics_translation_engine">Translation engine</string>
+    <string name="lyrics_translation_engine_desc">Where translations are produced</string>
+    <string name="lyrics_engine_automatic">Automatic</string>
+    <string name="lyrics_engine_automatic_desc">Uses your AI provider when a key is set, otherwise translates on this device</string>
+    <string name="lyrics_engine_cloud">AI provider</string>
+    <string name="lyrics_engine_cloud_desc">Highest quality, including transcription. Needs an API key</string>
+    <string name="lyrics_engine_on_device">On this device</string>
+    <string name="lyrics_engine_on_device_desc">Private and offline after a one-time model download</string>
+    <string name="lyrics_target_language">Target language</string>
+    <string name="lyrics_target_language_desc">Language lyrics are translated into</string>
+    <string name="lyrics_clear_translation">Clear stored translation</string>
+    <string name="lyrics_clear_translation_desc">Deletes the translation cached for this song</string>
+    <string name="lyrics_translation_cached">Translation saved for this song</string>
+    <string name="lyrics_translation_on_device_unavailable">On-device translation isn\'t available on this build or device</string>
+    <string name="lyrics_translation_language_unsupported">This language isn\'t available for on-device translation</string>
+    <string name="lyrics_translation_model_failed">Couldn\'t download the offline language model. Connect to Wi-Fi and try again</string>
+    <string name="lyrics_translation_source_unknown">Couldn\'t tell which language the lyrics are in</string>
+    <string name="lyrics_translation_consent_title">Download the offline language model?</string>
+    <string name="lyrics_translation_consent_message">On-device translation needs a language model of about 30 MB. It will download over Wi-Fi only and is reused for every song in that language.</string>
+    <string name="lyrics_translation_consent_accept">Download</string>
+    <string name="lyrics_translation_need_key">Set up an AI provider under Settings → AI, or choose on-device translation</string>
+    <string name="lyrics_translation_ai_settings">AI provider settings</string>
     <string name="ai_provider_help">Get API keys</string>
     <string name="ai_provider_openrouter_help">Visit https://openrouter.ai for free and paid models</string>
     <string name="ai_provider_openai_help">Visit https://platform.openai.com/api-keys</string>

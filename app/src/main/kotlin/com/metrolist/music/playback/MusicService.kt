@@ -1469,6 +1469,12 @@ class MusicService :
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                         .build(),
+                    // `false` = ExoPlayer does NOT manage audio focus; MusicService does it
+                    // manually (see setupAudioFocusRequest / handleAudioFocusChange /
+                    // requestAudioFocus). Do not flip this to true: two managers would fight
+                    // over AUDIOFOCUS_GAIN and duck/pause each other. The manual path is what
+                    // implements the "Play over other audio" preference, which requires us to
+                    // hold no focus at all.
                     false,
                 ).setSeekBackIncrementMs(5000)
                 .setSeekForwardIncrementMs(5000)
@@ -1548,13 +1554,16 @@ class MusicService :
             }
 
             AudioManager.AUDIOFOCUS_LOSS -> {
-                hasAudioFocus = false
                 audioFocusVolumeMultiplier.value = 1f
                 wasPlayingBeforeAudioFocusLoss = player.isPlaying
                 if (player.isPlaying) {
                     player.pause()
                 }
+                // Release the request *before* clearing the flag: abandonAudioFocus() is a
+                // no-op once hasAudioFocus is false, which previously left the request
+                // registered with the system after a permanent loss.
                 abandonAudioFocus()
+                hasAudioFocus = false
                 lastAudioFocusState = focusChange
             }
 
@@ -1573,6 +1582,9 @@ class MusicService :
                 // volume, not to give up focus. Keeping hasAudioFocus = true prevents the player
                 // event handler from re-requesting AUDIOFOCUS_GAIN, which caused a focus ping-pong
                 // with the foreground app and snapped our volume from 0.2 back to 1.0 (issue #116).
+                // The opt-out needs no special case here: the early return at the top of this
+                // method means a user who chose to play alongside other audio never holds a
+                // focus request, so no duck callback arrives in the first place.
                 hasAudioFocus = true
                 audioFocusVolumeMultiplier.value = 0.2f
                 wasPlayingBeforeAudioFocusLoss = player.isPlaying

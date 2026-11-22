@@ -129,12 +129,15 @@ private fun calculateThumbnailDimensions(
     cornerRadius: Dp = ThumbnailCornerRadius,
     isLandscape: Boolean = false
 ): ThumbnailDimensions {
-    // In landscape, use height as the constraining dimension for a square thumbnail
-    val effectiveSize = if (isLandscape) {
-        minOf(containerWidth, containerHeight) - (horizontalPadding * 2)
-    } else {
-        containerWidth - (horizontalPadding * 2)
-    }
+    // In landscape, use height as the constraining dimension for a square thumbnail.
+    // A freeform or split-screen window can be smaller than the horizontal padding alone;
+    // `Modifier.size(negative)` throws, so clamp at zero and let the caller skip drawing.
+    val effectiveSize =
+        (if (isLandscape) {
+            minOf(containerWidth, containerHeight) - (horizontalPadding * 2)
+        } else {
+            containerWidth - (horizontalPadding * 2)
+        }).coerceAtLeast(0.dp)
     return ThumbnailDimensions(
         itemWidth = containerWidth,
         containerSize = containerWidth,

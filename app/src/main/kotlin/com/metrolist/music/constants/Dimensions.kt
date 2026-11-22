@@ -37,6 +37,32 @@ val ThumbnailCornerRadius = 3.dp
 
 val PlayerHorizontalPadding = 32.dp
 
+/**
+ * Below this window height the Now Playing screen switches to its compact layout:
+ * smaller spacers, a shorter transport row and a smaller title thumbnail.
+ *
+ * Chosen so that a 50/50 split in landscape (roughly 360–400dp of height on a typical
+ * phone) uses the compact layout, while a full-screen phone in landscape (>= 411dp) keeps
+ * the regular one.
+ */
+val CompactPlayerHeightThreshold = 420.dp
+
+/** Narrower windows lose the decorative padding before anything functional. */
+val CompactPlayerWidthThreshold = 360.dp
+
+/**
+ * Height reserved for the album art / lyrics pane when the player is in its compact
+ * layout. Small enough that the transport row always fits, large enough to stay tappable
+ * (the artwork doubles as the seek surface).
+ */
+val MinArtworkHeightInCompactLayout = 72.dp
+
+/**
+ * Minimum window width for the navigation rail. Below this the bottom bar is kept, since
+ * an 80dp rail plus content padding leaves too little for the content itself.
+ */
+val MinWidthForNavigationRail = 480.dp
+
 val NavigationBarAnimationSpec = spring<Dp>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMediumLow
