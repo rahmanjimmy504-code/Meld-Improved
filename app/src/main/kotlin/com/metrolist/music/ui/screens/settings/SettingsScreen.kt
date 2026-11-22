@@ -106,7 +106,7 @@ fun SettingsScreen(
                     icon = painterResource(R.drawable.translate),
                     title = { Text(stringResource(R.string.lyrics_translation)) },
                     onClick = { navController.navigate("settings/lyrics") }
-                )
+                ),
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.key),
                     title = { Text(stringResource(R.string.ai_lyrics_translation)) },
