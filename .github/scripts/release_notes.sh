@@ -158,6 +158,10 @@ mode_pr() {
         base_sha="$(gh pr view "$number" --repo "$REPO" --json baseRefOid --jq .baseRefOid 2>/dev/null || true)"
     fi
 
+    # `pr_title_prefix.yml` prepends a literal "merge - " to every PR title, which is
+    # meaningless once the PR title becomes a release title. Strip it.
+    title="${title#merge - }"
+
     if [ -n "$title" ]; then
         echo "# $title"
         echo

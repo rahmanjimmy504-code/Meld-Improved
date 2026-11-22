@@ -307,10 +307,16 @@ jobs:
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
           fi
 
+          # `pr_title_prefix.yml` prepends "merge - " to every PR title; drop it so the
+          # release title reads as a changelog entry.
+          PR_TITLE="$(gh pr view "${{ github.event.number }}" --json title --jq .title)"
+          PR_TITLE="${PR_TITLE#merge - }"
+          PR_TITLE="${PR_TITLE#Merge - }"
+
           gh release create "$TAG" \
             pr/Meld-Improved-pr-${{ github.event.number }}.apk \
             --target "$GITHUB_SHA" \
-            --title "PR #${{ github.event.number }} — $(gh pr view ${{ github.event.number }} --json title --jq .title)" \
+            --title "PR #${{ github.event.number }} — ${PR_TITLE}" \
             --notes-file pr-notes.md \
             --prerelease \
             --latest=false
