@@ -176,7 +176,11 @@ jobs:
           APK=$(find app/build/outputs/apk/foss/release -name "*.apk" ! -name "*unsigned*" | head -1)
           echo "Verifying: ${APK:-<none found>}"
           "$APKSIGNER" verify --print-certs "$APK" 2>&1 | tee signing-report.txt
-          grep -q "Signer #1 certificate DN" signing-report.txt
+          # Match both apksigner output shapes. Older build-tools print
+          # "Signer #1 certificate DN: ..."; current ones print
+          # "V2 Signer: certificate DN: ...". Grepping only the first form made this step
+          # fail on a correctly signed APK.
+          grep -qE "(Signer #[0-9]+ certificate DN|certificate DN):" signing-report.txt
 
       - name: Prepare APK artifact
         run: |
@@ -237,6 +241,7 @@ jobs:
                 [ -f "$f" ] || continue
                 echo "===== $f ====="
                 cat "$f"
+                echo
               done
               echo "\`\`\`"
               for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
