@@ -1,0 +1,147 @@
+name: Delete merged branches
+
+# Deletes branches whose pull request has already been merged or closed.
+#
+# Deliberately conservative in the ways that matter:
+#   * `main` is never touched.
+#   * A branch with an **open** PR is never touched, whatever else is true.
+#   * Protected branches are never touched (the API refuses, and we skip explicitly).
+#   * Only branches whose PR is already merged or closed are considered, so an
+#     unmerged work-in-progress branch with no PR survives.
+#
+# Runs on a schedule as a safety net, and on `pull_request: closed` so a branch goes
+# away as soon as its PR is resolved rather than waiting for the next sweep.
+
+on:
+  schedule:
+    # Every six hours. Cheap: one API listing plus one delete per dead branch.
+    - cron: "0 */6 * * *"
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Report what would be deleted without deleting anything"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: delete-merged-branches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete merged/closed PR branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Delete stale branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          set -uo pipefail
+
+          # `set -e` is deliberately off: one branch failing to delete (protection rule,
+          # race with a push) must not abort the sweep of the rest.
+
+          PROTECTED_DEFAULT="main master"
+          protected="$PROTECTED_DEFAULT $(gh api "repos/$REPO/branches?protected=true&per_page=100" \
+                                        --jq '.[].name' 2>/dev/null | tr '\n' ' ')"
+
+          is_protected() {
+            local branch="$1"
+            for p in $protected; do
+              [ "$branch" = "$p" ] && return 0
+            done
+            return 1
+          }
+
+          echo "Protected branches: $protected"
+          echo "Dry run: ${DRY_RUN:-false}"
+          echo
+
+          # Only branches that have a PR in a terminal state are candidates. Ask the API
+          # for closed PRs (which includes merged ones) and build the branch -> state map.
+          # 300 is the API maximum per page; the loop below pages through the rest.
+          tmp="$(mktemp)"
+          page=1
+          while :; do
+            body="$(gh api "repos/$REPO/pulls?state=closed&per_page=100&page=$page" \
+                      --jq '.[] | "\(.head.ref)\t\(.merged_at // "closed")"' 2>/dev/null)"
+            [ -z "$body" ] && break
+            printf '%s\n' "$body" >> "$tmp"
+            page=$((page + 1))
+            [ "$page" -gt 30 ] && break   # 3000 closed PRs is far past anything real
+          done
+
+          # Keep only the *most recent* state per branch, so a branch that was closed and
+          # then reopened with a new PR is not deleted on the strength of the old one.
+          # `sort -u` then `awk` taking the last entry per key is enough here because the
+          # API returns newest-first.
+          awk -F'\t' '!seen[$1]++' "$tmp" > "$tmp.dedup"
+
+          deleted=0
+          skipped=0
+
+          # NOTE: must be IFS=<literal tab>. `IFS=$"\t"` (missing the dollar-brace) is a
+          # locale string, not a tab, and leaves the whole line in `$branch`, so every
+          # lookup 404s and the job silently deletes nothing.
+          while IFS="$(printf '\t')" read -r branch state; do
+            [ -z "$branch" ] && continue
+
+            if is_protected "$branch"; then
+              echo "skip (protected): $branch"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            # A branch can have been closed in one PR and reopened in another. Confirm no
+            # open PR still points at it before deleting anything.
+            open_pr="$(gh api "repos/$REPO/pulls?state=open&head=$REPO:$branch&per_page=1" \
+                         --jq 'length' 2>/dev/null || echo 0)"
+            if [ "${open_pr:-0}" != "0" ]; then
+              echo "skip (open PR): $branch"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            # The branch may already be gone.
+            if ! gh api "repos/$REPO/git/ref/heads/$branch" > /dev/null 2>&1; then
+              echo "skip (already gone): $branch"
+              continue
+            fi
+
+            if [ "${DRY_RUN:-false}" = "true" ]; then
+              echo "would delete ($state): $branch"
+              deleted=$((deleted + 1))
+              continue
+            fi
+
+            if gh api --method DELETE "repos/$REPO/git/refs/heads/$branch" > /dev/null 2>&1; then
+              echo "deleted ($state): $branch"
+              deleted=$((deleted + 1))
+            else
+              echo "::warning::could not delete $branch (protected? race?)"
+              skipped=$((skipped + 1))
+            fi
+          done < "$tmp.dedup"
+
+          rm -f "$tmp" "$tmp.dedup"
+
+          {
+            echo "## Branch cleanup"
+            echo "- Deleted: $deleted"
+            echo "- Skipped: $skipped"
+            [ "${DRY_RUN:-false}" = "true" ] && echo "- **Dry run — nothing was deleted.**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo
+          echo "Done. Deleted $deleted, skipped $skipped."

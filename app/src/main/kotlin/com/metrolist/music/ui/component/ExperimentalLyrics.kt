@@ -114,6 +114,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -129,6 +130,16 @@ private val LYRICS_FADE_BOTTOM_DP = 160.dp
  * preference actually do something here, which it previously did not.
  */
 private const val LYRICS_TEXT_SCALE = 1.5f
+
+/**
+ * How long the first layout waits for the visible lyric rows to report their heights.
+ *
+ * Unbounded, this wait could never complete in a window small enough that the rows it
+ * expects are never measured; `isInitialLayout` then stayed true, which forces a `snap()`
+ * animation and a remeasure on every frame. Long enough for a normal first layout, short
+ * enough to recover from a pathological one.
+ */
+private const val MEASURE_WAIT_TIMEOUT_MS = 1_000L
 private const val LYRICS_STAGGER_DELAY_PER_DISTANCE = 20
 private const val LYRICS_STAGGER_DELAY_MAX_MS = 200
 private const val LYRICS_PREVIEW_TIME = 8000L
@@ -459,6 +470,12 @@ fun ExperimentalLyrics(
         // Use a more permissive fallback for constraints to prevent "locks" if items are not measured yet
         val constraintLineHeightPx = with(density) { 120.dp.toPx() }
 
+        // In a very short window (50/50 split, tiny freeform) the pane can measure to zero.
+        // Every quantity below is then 0, and `offset { IntOffset(0, NaN) }` is applied to
+        // *every* lyric row: Compose keeps re-laying those rows out and the window stops
+        // responding to touch. Nothing can be rendered in a zero-height pane anyway.
+        if (maxHeightPx <= 0f) return@BoxWithConstraints
+
         val positions = remember(itemHeights.toMap(), activeListIndex, mergedLyricsList) {
             val map = mutableMapOf<Int, Float>()
             if (activeListIndex == -1 || mergedLyricsList.isEmpty()) return@remember map
@@ -541,12 +558,16 @@ fun ExperimentalLyrics(
         LaunchedEffect(showLyrics, lyrics, mergedLyricsList.size) {
             if (showLyrics && mergedLyricsList.isNotEmpty()) {
                 isInitialLayout = true
-                snapshotFlow { 
-                    val h = itemHeights.toMap()
-                    val windowStart = (activeListIndex - 8).coerceAtLeast(0)
-                    val windowEnd = (activeListIndex + 12).coerceAtMost(mergedLyricsList.size - 1)
-                    (windowStart..windowEnd).all { h.containsKey(it) } 
-                }.first { it }
+                withTimeoutOrNull(MEASURE_WAIT_TIMEOUT_MS) {
+                    snapshotFlow {
+                        val h = itemHeights.toMap()
+                        val windowStart = (activeListIndex - 8).coerceAtLeast(0)
+                        val windowEnd = (activeListIndex + 12).coerceAtMost(mergedLyricsList.size - 1)
+                        (windowStart..windowEnd).all { h.containsKey(it) }
+                    }.first { it }
+                }
+                // Timed out: proceed with the fallback heights rather than holding
+                // `isInitialLayout` true indefinitely, which forced a snap on every frame.
                 isInitialLayout = false
             }
         }
@@ -560,10 +581,12 @@ fun ExperimentalLyrics(
                 val needsMeasurement = (windowStart..windowEnd).any { !h.containsKey(it) }
                 if (needsMeasurement) {
                     isInitialLayout = true
-                    snapshotFlow { 
-                        val hh = itemHeights.toMap()
-                        (windowStart..windowEnd).all { hh.containsKey(it) } 
-                    }.first { it }
+                    withTimeoutOrNull(MEASURE_WAIT_TIMEOUT_MS) {
+                        snapshotFlow {
+                            val hh = itemHeights.toMap()
+                            (windowStart..windowEnd).all { hh.containsKey(it) }
+                        }.first { it }
+                    }
                     isInitialLayout = false
                 }
             }
