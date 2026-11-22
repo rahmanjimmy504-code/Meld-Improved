@@ -71,7 +71,13 @@ jobs:
         # Fast (<1min) and deterministic — we want this to block the merge, so it
         # runs before the longer build step. Upstream folded every library module
         # into :app, so the Spotify and BetterLyrics suites live there now too.
-        run: ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test --warning-mode summary
+        #
+        # Output is teed so the step below can turn a failure into an annotation.
+        # Job logs and artifacts both redirect to blob storage, which cannot be read
+        # from every environment; annotations can.
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test --warning-mode summary 2>&1 | tee gradle-tests.log
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -94,13 +100,17 @@ jobs:
         # its own stubbed sources — today `MlKitOnDeviceTranslator`, which must exist here
         # so the F-Droid build never references Play Services — completely unverified.
         # Compile only; far cheaper than assembling an APK.
-        run: ./gradlew --console=plain :app:compileIzzyDebugKotlin --warning-mode summary
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain :app:compileIzzyDebugKotlin --warning-mode summary 2>&1 | tee gradle-izzy.log
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
       - name: Build and Lint FOSS Debug APK
-        run: ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary 2>&1 | tee gradle-build.log
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           METROLIST_APPLICATION_ID: com.meld.app.pr.p${{ github.event.number }}
@@ -118,3 +128,23 @@ jobs:
           # previously pointed at `gms/debug/`, where nothing exists, and every PR
           # uploaded an empty artifact.
           path: app/build/outputs/apk/foss/debug/*.apk
+
+      - name: Summarise failures as annotations
+        if: failure()
+        # Why this exists: job logs and artifacts both redirect to blob storage, which
+        # is not reachable from every environment (and is not greppable from any), so a
+        # red run could otherwise say only "exit code 1". Annotations are served by the
+        # API and show up inline on the PR.
+        #
+        # Only the tail is emitted — a Gradle failure puts the cause at the end, and
+        # annotation output is capped anyway.
+        run: |
+          for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+            [ -f "$log" ] || continue
+            echo "::error::--- tail of $log ---"
+            tail -n 40 "$log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
+              line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-300)
+              [ -n "$line" ] && echo "::error::$line"
+            done
+          done
+          exit 0
