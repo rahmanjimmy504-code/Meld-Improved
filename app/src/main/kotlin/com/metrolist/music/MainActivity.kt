@@ -691,21 +691,39 @@ class MainActivity : FragmentActivity() {
         ) {
             val currentDensity = LocalDensity.current
             val windowInfo = LocalWindowInfo.current
-            val containerSize = windowInfo.containerDpSize
-            val smallestDimensionDp = minOf(containerSize.width, containerSize.height)
 
+            // Derive the breakpoint from the window's *pixel* size and the platform density
+            // rather than from `containerDpSize`. If the dp size is computed from the same
+            // density this expression is about to replace, changing the scale changes the
+            // measurement that chose the scale — a feedback loop that oscillates forever
+            // when the window sits on a breakpoint (600dp), which is exactly where a 50/50
+            // split lands. Reading pixels and the un-scaled density breaks the cycle.
+            val smallestDimensionDp =
+                with(currentDensity) {
+                    minOf(windowInfo.containerSize.width, windowInfo.containerSize.height).toDp()
+                }
+
+            // Hysteresis: a window being dragged sits on these breakpoints for many
+            // frames, and flipping the density back and forth remeasures the whole tree
+            // each time. Once scaled up, stay scaled until comfortably below the
+            // breakpoint. Same thresholds, 12dp of slack.
+            var densityScaleWasRaised by remember { mutableStateOf(false) }
             val landscapeDensityScale =
-                remember(smallestDimensionDp, enableLandscapeScaling) {
-                    if (enableLandscapeScaling) {
-                        when {
-                            smallestDimensionDp >= 840.dp -> 1.15f
-                            smallestDimensionDp >= 720.dp -> 1.1f
-                            smallestDimensionDp >= 600.dp -> 1.05f
-                            else -> 1.0f
+                remember(smallestDimensionDp, enableLandscapeScaling, densityScaleWasRaised) {
+                    val scale =
+                        if (enableLandscapeScaling) {
+                            val breakpointSlack = if (densityScaleWasRaised) 12.dp else 0.dp
+                            when {
+                                smallestDimensionDp >= 840.dp - breakpointSlack -> 1.15f
+                                smallestDimensionDp >= 720.dp - breakpointSlack -> 1.1f
+                                smallestDimensionDp >= 600.dp - breakpointSlack -> 1.05f
+                                else -> 1.0f
+                            }
+                        } else {
+                            1.0f
                         }
-                    } else {
-                        1.0f
-                    }
+                    if ((scale > 1f) != densityScaleWasRaised) densityScaleWasRaised = scale > 1f
+                    scale
                 }
             val scaledDensity: Density = remember(currentDensity, landscapeDensityScale, userDensityScale) {
                 Density(

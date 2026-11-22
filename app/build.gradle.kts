@@ -10,6 +10,15 @@ if (localPropertiesFile.exists()) {
 val baseApplicationId = "com.metrolist.music"
 val applicationIdOverride = System.getenv("METROLIST_APPLICATION_ID")?.takeIf { it.isNotBlank() }
 val appNameOverride = System.getenv("METROLIST_APP_NAME")?.takeIf { it.isNotBlank() }
+
+/**
+ * Name shown under the launcher icon.
+ *
+ * The fork is called "Meld - Improved"; `METROLIST_APP_NAME` exists so CI can label
+ * per-PR and nightly builds without touching the source. Anything that sets it wins,
+ * which is the behaviour every workflow already relies on.
+ */
+val defaultAppName = "Meld - Improved"
 val buildCommit =
     System.getenv("METROLIST_BUILD_COMMIT")
         ?.trim()
@@ -22,6 +31,25 @@ val debugKeyAlias = System.getenv("METROLIST_DEBUG_KEY_ALIAS")?.takeIf { it.isNo
 val debugKeyPassword = System.getenv("METROLIST_DEBUG_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
 val persistentDebugKeystoreFile = file("persistent-debug.keystore")
 val workflowDebugKeystoreFile = debugKeystorePathOverride?.let(::file)
+
+// Release signing. The keystore, alias and both passwords come from the environment so
+// nothing sensitive is ever committed; CI writes the keystore out from a base64 secret
+// before Gradle runs. `KEYSTORE_PASSWORD` is accepted alongside `STORE_PASSWORD` because
+// the workflows have always exposed the former while this file read the latter, which is
+// one of the reasons release builds came out unsigned.
+val releaseKeystorePathOverride =
+    System.getenv("METROLIST_RELEASE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val releaseKeystoreFile =
+    releaseKeystorePathOverride?.let(::file) ?: file("keystore/release.keystore")
+val releaseStorePassword =
+    (System.getenv("STORE_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD"))?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val canSignRelease =
+    releaseKeystoreFile.exists() &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
 
 plugins {
     id("com.android.application")
@@ -45,7 +73,7 @@ android {
         val baseVersionName = requireNotNull(versionName)
         buildConfigField("String", "BASE_VERSION_NAME", "\"$baseVersionName\"")
         buildCommit?.let { versionName = "$baseVersionName+$it" }
-        resValue("string", "app_name", appNameOverride ?: "Meld")
+        resValue("string", "app_name", appNameOverride ?: defaultAppName)
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -121,10 +149,10 @@ android {
             keyPassword = debugKeyPassword
         }
         create("release") {
-            storeFile = file("keystore/release.keystore")
-            storePassword = System.getenv("STORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
-            keyPassword = System.getenv("KEY_PASSWORD")
+            storeFile = releaseKeystoreFile
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
         }
         getByName("debug") {
             keyAlias = "androiddebugkey"
@@ -136,6 +164,11 @@ android {
 
     buildTypes {
         release {
+            // Without this the release APK is *unsigned*: `signingConfigs.create("release")`
+            // existed but nothing referenced it, so `assembleFossRelease` produced an
+            // unsigned artifact and CI had to post-sign it with an extra action. Signing
+            // here keeps `apksigner verify` meaningful for the artifact Gradle produces.
+            signingConfig = if (canSignRelease) signingConfigs.getByName("release") else null
             isMinifyEnabled = true
             isShrinkResources = true
             isCrunchPngs = false
@@ -154,7 +187,7 @@ android {
             }
             isDebuggable = true
             if (appNameOverride == null) {
-                resValue("string", "app_name", "Meld Debug")
+                resValue("string", "app_name", "$defaultAppName Debug")
             }
             signingConfig =
                 if (workflowDebugKeystoreFile != null) {
@@ -257,6 +290,37 @@ val cleanLegacyProtoSources = tasks.register<Delete>("cleanLegacyProtoSources") 
 
 tasks.named("preBuild") {
     dependsOn(cleanLegacyProtoSources)
+}
+
+/**
+ * Fail fast when a release build would be unsigned.
+ *
+ * Gradle happily assembles an unsigned release APK, so a missing keystore or password used
+ * to surface only as a build that produced an artifact nobody could install. `canSignRelease`
+ * is false when any piece is absent; `METROLIST_REQUIRE_RELEASE_SIGNING=true` turns that into
+ * a build failure instead of a silent downgrade (set in CI, not locally, so a developer
+ * without the keystore can still compile).
+ */
+val requireReleaseSigning =
+    System.getenv("METROLIST_REQUIRE_RELEASE_SIGNING")?.equals("true", ignoreCase = true) == true
+
+tasks.matching { it.name.startsWith("assemble") && it.name.contains("Release") }.configureEach {
+    doFirst {
+        if (requireReleaseSigning && !canSignRelease) {
+            val missing =
+                buildList {
+                    if (!releaseKeystoreFile.exists()) add("keystore file (${releaseKeystoreFile.path})")
+                    if (releaseStorePassword == null) add("STORE_PASSWORD or KEYSTORE_PASSWORD")
+                    if (releaseKeyAlias == null) add("KEY_ALIAS")
+                    if (releaseKeyPassword == null) add("KEY_PASSWORD")
+                }
+            throw GradleException(
+                "Refusing to build an unsigned release APK. Missing: ${missing.joinToString()}. " +
+                    "Provide the release keystore secrets, or unset METROLIST_REQUIRE_RELEASE_SIGNING " +
+                    "to allow an unsigned build.",
+            )
+        }
+    }
 }
 
 ksp {
