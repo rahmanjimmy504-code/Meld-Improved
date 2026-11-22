@@ -88,6 +88,17 @@ jobs:
             innertube/build/test-results/
           if-no-files-found: ignore
 
+      - name: Compile the Izzy flavour
+        # Nothing else in CI compiles `izzy` (the only F-Droid compliant build): the PR
+        # workflow builds `foss` and the nightly builds `gms`. That left the flavour with
+        # its own stubbed sources — today `MlKitOnDeviceTranslator`, which must exist here
+        # so the F-Droid build never references Play Services — completely unverified.
+        # Compile only; far cheaper than assembling an APK.
+        run: ./gradlew --console=plain :app:compileIzzyDebugKotlin --warning-mode summary
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+
       - name: Build and Lint FOSS Debug APK
         run: ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary
         env:
@@ -103,4 +114,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: app-universal-debug-pr-${{ github.event.number }}
-          path: app/build/outputs/apk/gms/debug/*.apk
+          # The build above is `assembleFossDebug`, so the APK lands under `foss/`. It
+          # previously pointed at `gms/debug/`, where nothing exists, and every PR
+          # uploaded an empty artifact.
+          path: app/build/outputs/apk/foss/debug/*.apk
