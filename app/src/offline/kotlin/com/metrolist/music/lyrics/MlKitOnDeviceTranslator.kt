@@ -15,7 +15,7 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.guava.await
 import timber.log.Timber
 
 /**
@@ -102,7 +102,7 @@ class MlKitOnDeviceTranslator(
                 }
             OnDeviceTranslationResult.Error(failure, message.ifBlank { null })
         } finally {
-            runCatching { translator.close() }
+            runCatching { translator.close() }.let { }
         }
     }
 
@@ -119,7 +119,7 @@ class MlKitOnDeviceTranslator(
             Timber.tag(TAG).w(e, "On-device language identification failed")
             null
         } finally {
-            runCatching { identifier.close() }
+            runCatching { identifier.close() }.let { }
         }
     }
 
