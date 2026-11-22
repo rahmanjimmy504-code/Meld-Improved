@@ -139,12 +139,21 @@ jobs:
         # Only the tail is emitted — a Gradle failure puts the cause at the end, and
         # annotation output is capped anyway.
         run: |
-          for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
-            [ -f "$log" ] || continue
-            echo "::error::--- tail of $log ---"
-            tail -n 40 "$log" | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
-              line=$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-300)
+          # GitHub caps annotations at ~10 per check run, so the *error* lines are
+          # emitted first and only a short tail follows. Emitting the tail first
+          # pushed the actual cause off the end.
+          emit() {
+            printf '%s' "$1" | sed 's/%/%25/g; s/\r//g' | cut -c1-280 | while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::$line"
             done
+          }
+          for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+            [ -f "$log" ] || continue
+            errors=$(grep -E "^e: |^w: .*error|FAILED|What went wrong|Caused by:|Could not (resolve|compile|create)" "$log" | head -n 8)
+            if [ -n "$errors" ]; then
+              emit "$errors"
+            else
+              emit "$(tail -n 8 "$log")"
+            fi
           done
           exit 0
