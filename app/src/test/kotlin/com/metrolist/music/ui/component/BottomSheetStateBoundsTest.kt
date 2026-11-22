@@ -1,6 +1,7 @@
 package com.metrolist.music.ui.component
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.gestures.DraggableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
