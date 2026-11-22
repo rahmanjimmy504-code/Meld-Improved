@@ -184,16 +184,30 @@ class BottomSheetState(
         collapsedBound = value
     }
 
+    // `Animatable.lowerBound` / `upperBound` are null until `updateBounds` runs, which now
+    // happens in a `LaunchedEffect` rather than during composition (see
+    // [rememberBottomSheetState]). Composition reads [isDismissed] on the very first frame,
+    // before any effect is dispatched, so `!!` here crashed with a NullPointerException
+    // inside `DerivedSnapshotState.currentRecord` — the `getClass()` call on the null
+    // snapshot object. Reading "no bounds yet" as "dismissed" is also the correct
+    // behaviour: an unmeasured sheet has nothing to show.
+    internal val dismissedBoundOrNull: Dp?
+        get() = animatable.lowerBound
+
+    internal val expandedBoundOrNull: Dp?
+        get() = animatable.upperBound
+
     val dismissedBound: Dp
-        get() = animatable.lowerBound!!
+        get() = dismissedBoundOrNull ?: 0.dp
 
     val expandedBound: Dp
-        get() = animatable.upperBound!!
+        get() = expandedBoundOrNull ?: 0.dp
 
     val value by animatable.asState()
 
     val isDismissed by derivedStateOf {
-        value == animatable.lowerBound!!
+        val lower = animatable.lowerBound ?: return@derivedStateOf true
+        value == lower
     }
 
     val isCollapsed by derivedStateOf {
@@ -201,7 +215,8 @@ class BottomSheetState(
     }
 
     val isExpanded by derivedStateOf {
-        value == animatable.upperBound
+        val upper = animatable.upperBound ?: return@derivedStateOf false
+        value == upper
     }
 
     /**
@@ -216,10 +231,13 @@ class BottomSheetState(
      * input until it is resized again. Degrade to "collapsed" instead.
      */
     val progress by derivedStateOf {
+        // No bounds yet -> nothing has been laid out -> report "collapsed" rather than
+        // crashing or emitting NaN.
+        val upper = animatable.upperBound ?: return@derivedStateOf 0f
         sheetProgress(
             value = animatable.value,
             collapsedBound = collapsedBound,
-            expandedBound = animatable.upperBound!!,
+            expandedBound = upper,
         )
     }
 
@@ -231,9 +249,12 @@ class BottomSheetState(
     }
 
     fun expand(animationSpec: AnimationSpec<Dp>) {
+        // Before the first measure there is no upper bound to expand to; the pending
+        // LaunchedEffect will settle on the remembered anchor once the bounds exist.
+        val target = animatable.upperBound ?: return
         onAnchorChanged(expandedAnchor)
         coroutineScope.launch {
-            animatable.animateTo(animatable.upperBound!!, animationSpec)
+            animatable.animateTo(target, animationSpec)
         }
     }
 
@@ -254,9 +275,10 @@ class BottomSheetState(
     }
 
     fun dismiss() {
+        val target = animatable.lowerBound ?: return
         onAnchorChanged(dismissedAnchor)
         coroutineScope.launch {
-            animatable.animateTo(animatable.lowerBound!!)
+            animatable.animateTo(target)
         }
     }
     
