@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -91,8 +92,13 @@ class BottomSheetStateBoundsTest {
         assertTrue("at the lower bound the sheet is dismissed", state.isDismissed)
         assertFalse(state.isExpanded)
 
-        animatable.updateBounds(100.dp, 800.dp)
+        // Snap away from the lower bound. Note that raising the *lower* bound would not
+        // work here: `updateBounds` clamps the current value into the new range, so the
+        // value would follow the bound and still count as dismissed.
+        runBlocking { animatable.snapTo(400.dp) }
 
         assertFalse("above the lower bound the sheet is no longer dismissed", state.isDismissed)
+        assertFalse(state.isExpanded)
+        assertEquals(400.dp, state.value)
     }
 }

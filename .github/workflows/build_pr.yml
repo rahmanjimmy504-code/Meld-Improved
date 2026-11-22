@@ -239,7 +239,10 @@ jobs:
             [ -f "$log" ] || continue
             # -A6 so the line *after* "What went wrong:" (which is where Gradle puts the
             # actual cause) comes along with it.
-            errors=$(grep -A6 -E "^e: |What went wrong:|Caused by:|Execution failed for|Could not (resolve|compile|create)" "$log" | head -n 40)
+            # Test failures are reported as "<name> > <test> FAILED" plus the exception
+            # below it; without this pattern the annotation only says "There were failing
+            # tests", which is not actionable.
+            errors=$(grep -A6 -E "^e: |What went wrong:|Caused by:|Execution failed for|FAILED$|FAILED$|Tests? .* FAILED|Could not (resolve|compile|create)" "$log" | head -n 40)
             if [ -n "$errors" ]; then
               emit "$errors"
               break
