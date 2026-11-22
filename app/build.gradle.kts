@@ -305,14 +305,26 @@ val requireReleaseSigning =
     System.getenv("METROLIST_REQUIRE_RELEASE_SIGNING")?.equals("true", ignoreCase = true) == true
 
 tasks.matching { it.name.startsWith("assemble") && it.name.contains("Release") }.configureEach {
+    // Captured into plain values outside the action instead of closed over from the top of
+    // the script. A task action that references buildscript-level `val`s drags the script
+    // object itself into the serialized state, which the configuration cache rejects
+    // ("cannot serialize Gradle script object references"), so `assembleFossRelease` failed
+    // while the debug variant — which has no such task action — was unaffected.
+    val requiredSigning = requireReleaseSigning
+    val signingIsConfigured = canSignRelease
+    val keystorePath = releaseKeystoreFile.path
+    val keystorePresent = releaseKeystoreFile.exists()
+    val missingStorePassword = releaseStorePassword == null
+    val missingKeyAlias = releaseKeyAlias == null
+    val missingKeyPassword = releaseKeyPassword == null
     doFirst {
-        if (requireReleaseSigning && !canSignRelease) {
+        if (requiredSigning && !signingIsConfigured) {
             val missing =
                 buildList {
-                    if (!releaseKeystoreFile.exists()) add("keystore file (${releaseKeystoreFile.path})")
-                    if (releaseStorePassword == null) add("STORE_PASSWORD or KEYSTORE_PASSWORD")
-                    if (releaseKeyAlias == null) add("KEY_ALIAS")
-                    if (releaseKeyPassword == null) add("KEY_PASSWORD")
+                    if (!keystorePresent) add("keystore file ($keystorePath)")
+                    if (missingStorePassword) add("STORE_PASSWORD or KEYSTORE_PASSWORD")
+                    if (missingKeyAlias) add("KEY_ALIAS")
+                    if (missingKeyPassword) add("KEY_PASSWORD")
                 }
             throw GradleException(
                 "Refusing to build an unsigned release APK. Missing: ${missing.joinToString()}. " +
