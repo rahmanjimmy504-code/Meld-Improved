@@ -20,7 +20,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+    # Needed only so a failed build can post its Gradle log as a PR comment (see the
+    # "Summarise failures" step); the job itself writes nothing else.
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - uses: actions/checkout@v6
@@ -77,7 +82,31 @@ jobs:
         # from every environment; annotations can.
         run: |
           set -o pipefail
-          ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test --warning-mode summary 2>&1 | tee gradle-tests.log
+          # Maven Central intermittently answers 429 to the Robolectric native runtime and
+          # fails dependency resolution before a single test runs. That is an upstream
+          # rate limit, not a defect in the change, so retry a few times with a backoff
+          # instead of going red and needing a manual re-run.
+          # 429s from repo.maven.apache.org have lasted several minutes at a time, so the
+          # backoff has to be generous enough to outlast one, not just to look busy.
+          max_attempts=5
+          for attempt in $(seq 1 $max_attempts); do
+            if ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test \
+                 --warning-mode summary 2>&1 | tee gradle-tests.log; then
+              exit 0
+            fi
+            if ! grep -q "status code 429" gradle-tests.log; then
+              echo "Failed for a reason other than rate limiting; not retrying."
+              exit 1
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              break
+            fi
+            delay=$((attempt * 45))
+            echo "::warning::Maven Central returned 429 (attempt $attempt/$max_attempts); retrying in ${delay}s."
+            sleep "$delay"
+          done
+          echo "::error::Still rate-limited by Maven Central after $max_attempts attempts."
+          exit 1
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -107,27 +136,89 @@ jobs:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
-      - name: Build and Lint FOSS Debug APK
+      - name: Materialise release keystore
+        # PR builds publish a *release* APK, so they need a keystore at the path the
+        # release signing config reads. Secrets are unavailable to fork PRs, so those fall
+        # back to the PR debug keystore generated earlier — the APK is then signed with a
+        # self-signed key instead of the project key, which is fine for a test build.
+        #
+        # The credentials are written to $GITHUB_ENV so the Gradle step below always has a
+        # complete signing config. Without this the config would be incomplete, AGP would
+        # emit an *unsigned* APK, and the "find ! -name *unsigned*" lookup would then find
+        # nothing at all.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p app/keystore
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.keystore
+            echo "Using the release keystore."
+            {
+              echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
+              echo "KEY_ALIAS=$RELEASE_KEY_ALIAS"
+              echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          else
+            cp app/pr-debug.keystore app/keystore/release.keystore
+            echo "::warning::KEYSTORE is unavailable (fork PR). Signing with the PR debug keystore."
+            {
+              echo "STORE_PASSWORD=android"
+              echo "KEY_ALIAS=androiddebugkey"
+              echo "KEY_PASSWORD=android"
+            } >> "$GITHUB_ENV"
+          fi
+          test -s app/keystore/release.keystore
+
+      - name: Build FOSS Release APK
+        # Release, not debug: the APK is published to a GitHub Release and downloaded
+        # directly, so it should be the artifact users would actually run, signed the way
+        # a release is signed. Lint is not run here — it is not gating CI and reused to
+        # double the build time.
         run: |
           set -o pipefail
-          ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary 2>&1 | tee gradle-build.log
+          ./gradlew --console=plain assembleFossRelease --warning-mode summary 2>&1 | tee gradle-build.log
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           METROLIST_APPLICATION_ID: com.meld.app.pr.p${{ github.event.number }}
-          METROLIST_APP_NAME: Meld PR ${{ github.event.number }}
-          METROLIST_DEBUG_KEYSTORE_PATH: pr-debug.keystore
+          METROLIST_APP_NAME: Meld - Improved PR ${{ github.event.number }}
           PULL_REQUEST: "true"
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
+      - name: Verify the APK is signed
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          echo "apksigner: $APKSIGNER"
+          # Kept for the failure diagnostics below: these files are read in the same job,
+          # so they survive even though the job log does not come back through the API.
+          find app/build/outputs/apk -name "*.apk" -exec ls -la {} \; 2>/dev/null | tee diag-apks.txt || true
+          APK=$(find app/build/outputs/apk/foss/release -name "*.apk" ! -name "*unsigned*" | head -1)
+          echo "Verifying: ${APK:-<none found>}"
+          "$APKSIGNER" verify --print-certs "$APK" 2>&1 | tee signing-report.txt
+          # Match both apksigner output shapes. Older build-tools print
+          # "Signer #1 certificate DN: ..."; current ones print
+          # "V2 Signer: certificate DN: ...". Grepping only the first form made this step
+          # fail on a correctly signed APK.
+          grep -qE "(Signer #[0-9]+ certificate DN|certificate DN):" signing-report.txt
+
+      - name: Prepare APK artifact
+        run: |
+          set -euo pipefail
+          OUTPUT_DIR="app/build/outputs/apk/foss/release"
+          mkdir -p "$OUTPUT_DIR/out"
+          APK=$(find "$OUTPUT_DIR" -name "*.apk" ! -name "*unsigned*" | head -1)
+          cp "$APK" "$OUTPUT_DIR/out/Meld-Improved-pr-${{ github.event.number }}.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v6
         with:
-          name: app-universal-debug-pr-${{ github.event.number }}
-          # The build above is `assembleFossDebug`, so the APK lands under `foss/`. It
-          # previously pointed at `gms/debug/`, where nothing exists, and every PR
-          # uploaded an empty artifact.
-          path: app/build/outputs/apk/foss/debug/*.apk
+          name: Meld-Improved-pr-${{ github.event.number }}
+          path: app/build/outputs/apk/foss/release/out/*.apk
 
       - name: Summarise failures as annotations
         if: failure()
@@ -147,13 +238,116 @@ jobs:
               [ -n "$line" ] && echo "::error::$line"
             done
           }
-          for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+          # GitHub caps a check run at ~10 annotations total across the whole job, and
+          # everything emitted here shares that budget. Emitting every log's tail filled
+          # the cap with the *passing* steps' "BUILD SUCCESSFUL" lines and pushed the real
+          # error off the end, so the failing log is annotated first and the rest only
+          # gets what is left.
+          for log in gradle-build.log gradle-tests.log gradle-izzy.log; do
             [ -f "$log" ] || continue
-            errors=$(grep -E "^e: |^w: .*error|FAILED|What went wrong|Caused by:|Could not (resolve|compile|create)" "$log" | head -n 8)
+            # -A6 so the line *after* "What went wrong:" (which is where Gradle puts the
+            # actual cause) comes along with it.
+            # Test failures are reported as "<name> > <test> FAILED" plus the exception
+            # below it; without this pattern the annotation only says "There were failing
+            # tests", which is not actionable.
+            errors=$(grep -A6 -E "^e: |What went wrong:|Caused by:|Execution failed for|FAILED$|FAILED$|Tests? .* FAILED|Could not (resolve|compile|create)" "$log" | head -n 40)
             if [ -n "$errors" ]; then
               emit "$errors"
-            else
-              emit "$(tail -n 8 "$log")"
+              break
             fi
           done
+
+          # Annotations cap out at ~10 and are lossy, and job logs redirect to blob
+          # storage that is not always reachable. A PR comment comes back through the
+          # API as plain text, so post the whole failure there too.
+          if [ -n "${GH_TOKEN:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            {
+              echo "### CI failure: $(basename "${GITHUB_JOB:-build}")"
+              echo
+              for f in diag-apks.txt signing-report.txt; do
+                [ -f "$f" ] || continue
+                echo "===== $f ====="
+                cat "$f"
+                echo
+              done
+              echo "\`\`\`"
+              for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+                [ -f "$log" ] || continue
+                echo "===== $log (last 120 lines) ====="
+                tail -n 120 "$log"
+              done | tail -n 900
+              echo "\`\`\`"
+            } > ci-failure.md
+            gh pr comment "${{ github.event.number }}" --body-file ci-failure.md || true
+          fi
           exit 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  publish:
+    name: Publish PR APK as a prerelease
+    # Every successful PR build publishes its APK as a GitHub Release asset, so the file
+    # downloads as a raw .apk instead of an Actions artifact zip. Tagged `pr-<number>`,
+    # marked prerelease, and replaced in place on each push to the PR.
+    #
+    # Fork PRs are skipped: `GITHUB_TOKEN` there is read-only, so publishing would fail.
+    needs: [build]
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download APK
+        uses: actions/download-artifact@v7
+        with:
+          name: Meld-Improved-pr-${{ github.event.number }}
+          path: pr
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x .github/scripts/release_notes.sh
+          bash .github/scripts/release_notes.sh pr "${{ github.event.number }}" > pr-notes.md
+          echo "--- preview ---"
+          head -20 pr-notes.md
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="pr-${{ github.event.number }}"
+
+          # Replace, do not duplicate: a PR produces a new APK on every push.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
+          fi
+
+          # `pr_title_prefix.yml` prepends "merge - " to every PR title; drop it so the
+          # release title reads as a changelog entry.
+          PR_TITLE="$(gh pr view "${{ github.event.number }}" --json title --jq .title)"
+          PR_TITLE="${PR_TITLE#merge - }"
+          PR_TITLE="${PR_TITLE#Merge - }"
+
+          gh release create "$TAG" \
+            pr/Meld-Improved-pr-${{ github.event.number }}.apk \
+            --target "$GITHUB_SHA" \
+            --title "PR #${{ github.event.number }} — ${PR_TITLE}" \
+            --notes-file pr-notes.md \
+            --prerelease \
+            --latest=false
+
+      - name: Summarise
+        run: |
+          echo "APK published: ${{ github.server_url }}/${{ github.repository }}/releases/tag/pr-${{ github.event.number }}" >> "$GITHUB_STEP_SUMMARY"

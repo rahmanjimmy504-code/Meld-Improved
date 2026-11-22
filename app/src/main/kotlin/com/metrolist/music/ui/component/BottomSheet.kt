@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -168,18 +169,45 @@ class BottomSheetState(
     private val coroutineScope: CoroutineScope,
     private val animatable: Animatable<Dp, AnimationVector1D>,
     private val onAnchorChanged: (Int) -> Unit,
-    val collapsedBound: Dp,
+    collapsedBound: Dp,
 ) : DraggableState by draggableState {
+    /**
+     * The collapsed anchor. Reassignable because it is derived from window height, which
+     * changes when the window is resized; `val` here made `remember` recreate the whole
+     * state object instead.
+     */
+    var collapsedBound: Dp = collapsedBound
+        private set
+
+    /** Called by [rememberBottomSheetState] when the window resized. */
+    internal fun updateCollapsedBound(value: Dp) {
+        collapsedBound = value
+    }
+
+    // `Animatable.lowerBound` / `upperBound` are null until `updateBounds` runs, which now
+    // happens in a `LaunchedEffect` rather than during composition (see
+    // [rememberBottomSheetState]). Composition reads [isDismissed] on the very first frame,
+    // before any effect is dispatched, so `!!` here crashed with a NullPointerException
+    // inside `DerivedSnapshotState.currentRecord` — the `getClass()` call on the null
+    // snapshot object. Reading "no bounds yet" as "dismissed" is also the correct
+    // behaviour: an unmeasured sheet has nothing to show.
+    internal val dismissedBoundOrNull: Dp?
+        get() = animatable.lowerBound
+
+    internal val expandedBoundOrNull: Dp?
+        get() = animatable.upperBound
+
     val dismissedBound: Dp
-        get() = animatable.lowerBound!!
+        get() = dismissedBoundOrNull ?: 0.dp
 
     val expandedBound: Dp
-        get() = animatable.upperBound!!
+        get() = expandedBoundOrNull ?: 0.dp
 
     val value by animatable.asState()
 
     val isDismissed by derivedStateOf {
-        value == animatable.lowerBound!!
+        val lower = animatable.lowerBound ?: return@derivedStateOf true
+        value == lower
     }
 
     val isCollapsed by derivedStateOf {
@@ -187,11 +215,30 @@ class BottomSheetState(
     }
 
     val isExpanded by derivedStateOf {
-        value == animatable.upperBound
+        val upper = animatable.upperBound ?: return@derivedStateOf false
+        value == upper
     }
 
+    /**
+     * 0 when collapsed, 1 when expanded.
+     *
+     * The range is `expandedBound - collapsedBound`, which is zero whenever the sheet has
+     * no room to expand — a freeform window or a 50/50 split shorter than the chrome
+     * (insets + nav bar + mini-player). A raw division then returned NaN, and NaN is
+     * poison here: `coerceIn` does not clamp it, so `alpha = (progress - 0.15f) * 4` stayed
+     * NaN, `graphicsLayer { alpha = NaN }` made the player's layer/render node invalid, and
+     * Compose kept re-running every dependent draw. The result is a window that ignores all
+     * input until it is resized again. Degrade to "collapsed" instead.
+     */
     val progress by derivedStateOf {
-        1f - (animatable.upperBound!! - animatable.value) / (animatable.upperBound!! - collapsedBound)
+        // No bounds yet -> nothing has been laid out -> report "collapsed" rather than
+        // crashing or emitting NaN.
+        val upper = animatable.upperBound ?: return@derivedStateOf 0f
+        sheetProgress(
+            value = animatable.value,
+            collapsedBound = collapsedBound,
+            expandedBound = upper,
+        )
     }
 
     fun collapse(animationSpec: AnimationSpec<Dp>) {
@@ -202,9 +249,12 @@ class BottomSheetState(
     }
 
     fun expand(animationSpec: AnimationSpec<Dp>) {
+        // Before the first measure there is no upper bound to expand to; the pending
+        // LaunchedEffect will settle on the remembered anchor once the bounds exist.
+        val target = animatable.upperBound ?: return
         onAnchorChanged(expandedAnchor)
         coroutineScope.launch {
-            animatable.animateTo(animatable.upperBound!!, animationSpec)
+            animatable.animateTo(target, animationSpec)
         }
     }
 
@@ -225,9 +275,10 @@ class BottomSheetState(
     }
 
     fun dismiss() {
+        val target = animatable.lowerBound ?: return
         onAnchorChanged(dismissedAnchor)
         coroutineScope.launch {
-            animatable.animateTo(animatable.lowerBound!!)
+            animatable.animateTo(target)
         }
     }
     
@@ -347,29 +398,75 @@ fun rememberBottomSheetState(
         Animatable(0.dp, Dp.VectorConverter)
     }
 
-    return remember(dismissedBound, expandedBound, collapsedBound, coroutineScope) {
-        val initialValue = when (previousAnchor) {
+    // The bounds follow the window, so they change continuously while a split-screen or
+    // freeform window is being resized. Two things used to happen on every change, both
+    // inside a `remember` block — i.e. during composition:
+    //
+    //  1. `animatable.updateBounds(...)`, which writes Animatable state. Writing state
+    //     during composition while the object is also being read in the same composition
+    //     is what Compose warns about and can loop on.
+    //  2. `coroutineScope.launch { animatable.animateTo(...) }`, which started a *new*
+    //     animation per resize frame, each competing with the last.
+    //
+    // Neither is needed. `updateBounds` keeps the current value inside the new bounds
+    // (Animatable clamps on assignment), and the anchor is only worth re-animating to when
+    // it actually changes rather than whenever the numbers do.
+    val bottomSheetState =
+        remember(coroutineScope, density) {
+            BottomSheetState(
+                draggableState = DraggableState { delta ->
+                    coroutineScope.launch {
+                        animatable.snapTo(animatable.value - with(density) { delta.toDp() })
+                    }
+                },
+                onAnchorChanged = { previousAnchor = it },
+                coroutineScope = coroutineScope,
+                animatable = animatable,
+                collapsedBound = collapsedBound
+            )
+        }
+
+    // Keep the bounds current, then settle on the remembered anchor. Doing it in effects
+    // keeps composition pure, and only moving when the anchor's target moved avoids an
+    // animation storm during a resize.
+    LaunchedEffect(bottomSheetState, dismissedBound, expandedBound, collapsedBound) {
+        animatable.updateBounds(dismissedBound.coerceAtMost(expandedBound), expandedBound)
+        bottomSheetState.updateCollapsedBound(collapsedBound)
+    }
+
+    val anchorTarget =
+        when (previousAnchor) {
             expandedAnchor -> expandedBound
             collapsedAnchor -> collapsedBound
             dismissedAnchor -> dismissedBound
             else -> error("Unknown BottomSheet anchor")
         }
 
-        animatable.updateBounds(dismissedBound.coerceAtMost(expandedBound), expandedBound)
-        coroutineScope.launch {
-            animatable.animateTo(initialValue, NavigationBarAnimationSpec)
-        }
-
-        BottomSheetState(
-            draggableState = DraggableState { delta ->
-                coroutineScope.launch {
-                    animatable.snapTo(animatable.value - with(density) { delta.toDp() })
-                }
-            },
-            onAnchorChanged = { previousAnchor = it },
-            coroutineScope = coroutineScope,
-            animatable = animatable,
-            collapsedBound = collapsedBound
-        )
+    LaunchedEffect(bottomSheetState, anchorTarget) {
+        animatable.animateTo(anchorTarget, NavigationBarAnimationSpec)
     }
+
+    return bottomSheetState
+}
+
+/**
+ * Fraction of the way from collapsed to expanded, clamped to `0f..1f`.
+ *
+ * Returns `0f` when the sheet has no room to expand, which happens in a freeform window or
+ * a split-screen pane shorter than the chrome (insets + nav bar + mini-player). The
+ * division used to be unguarded, and the resulting NaN silently disabled the player: see
+ * the note on [BottomSheetState.progress].
+ *
+ * Extracted so the degenerate cases can be unit-tested without a Compose harness.
+ */
+internal fun sheetProgress(
+    value: Dp,
+    collapsedBound: Dp,
+    expandedBound: Dp,
+): Float {
+    val range = expandedBound - collapsedBound
+    if (range.value <= 0f) return 0f
+    val raw = 1f - (expandedBound - value) / range
+    // `coerceIn` does not sanitise NaN, so check explicitly.
+    return if (raw.isNaN()) 0f else raw.coerceIn(0f, 1f)
 }
