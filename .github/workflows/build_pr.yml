@@ -86,7 +86,10 @@ jobs:
           # fails dependency resolution before a single test runs. That is an upstream
           # rate limit, not a defect in the change, so retry a few times with a backoff
           # instead of going red and needing a manual re-run.
-          for attempt in 1 2 3; do
+          # 429s from repo.maven.apache.org have lasted several minutes at a time, so the
+          # backoff has to be generous enough to outlast one, not just to look busy.
+          max_attempts=5
+          for attempt in $(seq 1 $max_attempts); do
             if ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test \
                  --warning-mode summary 2>&1 | tee gradle-tests.log; then
               exit 0
@@ -95,9 +98,14 @@ jobs:
               echo "Failed for a reason other than rate limiting; not retrying."
               exit 1
             fi
-            echo "::warning::Maven Central returned 429 (attempt $attempt/3); retrying in $((attempt * 30))s."
-            sleep $((attempt * 30))
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              break
+            fi
+            delay=$((attempt * 45))
+            echo "::warning::Maven Central returned 429 (attempt $attempt/$max_attempts); retrying in ${delay}s."
+            sleep "$delay"
           done
+          echo "::error::Still rate-limited by Maven Central after $max_attempts attempts."
           exit 1
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
