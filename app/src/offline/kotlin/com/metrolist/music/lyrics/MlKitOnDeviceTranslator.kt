@@ -8,6 +8,7 @@ package com.metrolist.music.lyrics
 import android.content.Context
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -15,7 +16,6 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.guava.await
 import timber.log.Timber
 
 /**
@@ -76,13 +76,13 @@ class MlKitOnDeviceTranslator(
 
         return try {
             val conditions = DownloadConditions.Builder().requireWifi().build()
-            translator.downloadModelIfNeeded(conditions).await()
+            Tasks.await(translator.downloadModelIfNeeded(conditions))
 
             val result = ArrayList<String>(lines.size)
             for (line in lines) {
                 // Translate blanks to blanks so the output always has one entry per input
                 // line — the caller maps back by index.
-                result += if (line.isBlank()) "" else translator.translate(line).await()
+                result += if (line.isBlank()) "" else Tasks.await(translator.translate(line))
             }
             OnDeviceTranslationResult.Success(TranslationAlignment.stripUniformListNumbering(result))
         } catch (e: CancellationException) {
@@ -110,7 +110,7 @@ class MlKitOnDeviceTranslator(
         if (!isSupported || text.isBlank()) return null
         val identifier = LanguageIdentification.getClient()
         return try {
-            val tag = identifier.identifyLanguage(text).await()
+            val tag = Tasks.await(identifier.identifyLanguage(text))
             // ML Kit returns "und" when it cannot decide.
             tag.takeIf { it.isNotBlank() && it != "und" }
         } catch (e: CancellationException) {
