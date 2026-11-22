@@ -71,7 +71,13 @@ jobs:
         # Fast (<1min) and deterministic — we want this to block the merge, so it
         # runs before the longer build step. Upstream folded every library module
         # into :app, so the Spotify and BetterLyrics suites live there now too.
-        run: ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test --warning-mode summary
+        #
+        # Output is teed so the step below can turn a failure into an annotation.
+        # Job logs and artifacts both redirect to blob storage, which cannot be read
+        # from every environment; annotations can.
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test --warning-mode summary 2>&1 | tee gradle-tests.log
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -88,8 +94,23 @@ jobs:
             innertube/build/test-results/
           if-no-files-found: ignore
 
+      - name: Compile the Izzy flavour
+        # Nothing else in CI compiles `izzy` (the only F-Droid compliant build): the PR
+        # workflow builds `foss` and the nightly builds `gms`. That left the flavour with
+        # its own stubbed sources — today `MlKitOnDeviceTranslator`, which must exist here
+        # so the F-Droid build never references Play Services — completely unverified.
+        # Compile only; far cheaper than assembling an APK.
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain :app:compileIzzyDebugKotlin --warning-mode summary 2>&1 | tee gradle-izzy.log
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+
       - name: Build and Lint FOSS Debug APK
-        run: ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary 2>&1 | tee gradle-build.log
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           METROLIST_APPLICATION_ID: com.meld.app.pr.p${{ github.event.number }}
@@ -103,4 +124,36 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: app-universal-debug-pr-${{ github.event.number }}
-          path: app/build/outputs/apk/gms/debug/*.apk
+          # The build above is `assembleFossDebug`, so the APK lands under `foss/`. It
+          # previously pointed at `gms/debug/`, where nothing exists, and every PR
+          # uploaded an empty artifact.
+          path: app/build/outputs/apk/foss/debug/*.apk
+
+      - name: Summarise failures as annotations
+        if: failure()
+        # Why this exists: job logs and artifacts both redirect to blob storage, which
+        # is not reachable from every environment (and is not greppable from any), so a
+        # red run could otherwise say only "exit code 1". Annotations are served by the
+        # API and show up inline on the PR.
+        #
+        # Only the tail is emitted — a Gradle failure puts the cause at the end, and
+        # annotation output is capped anyway.
+        run: |
+          # GitHub caps annotations at ~10 per check run, so the *error* lines are
+          # emitted first and only a short tail follows. Emitting the tail first
+          # pushed the actual cause off the end.
+          emit() {
+            printf '%s' "$1" | sed 's/%/%25/g; s/\r//g' | cut -c1-280 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done
+          }
+          for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+            [ -f "$log" ] || continue
+            errors=$(grep -E "^e: |^w: .*error|FAILED|What went wrong|Caused by:|Could not (resolve|compile|create)" "$log" | head -n 8)
+            if [ -n "$errors" ]; then
+              emit "$errors"
+            else
+              emit "$(tail -n 8 "$log")"
+            fi
+          done
+          exit 0

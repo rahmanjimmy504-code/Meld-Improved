@@ -7,7 +7,6 @@
 
 package com.metrolist.music.ui.player
 
-import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,8 +69,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -138,6 +137,21 @@ class ProgressState(
             val duration = durationState.longValue
             return if (duration > 0) (positionState.longValue.toFloat() / duration).coerceIn(0f, 1f) else 0f
         }
+}
+
+/**
+ * True when the mini-player should be drawn as a centred, fixed-width pill.
+ *
+ * Uses the *window's* size, not the device orientation: in split-screen and freeform the
+ * container can be landscape on a portrait display (or the other way round), and the old
+ * `Configuration.orientation` check then produced a 500dp pill inside a 380dp window.
+ */
+@Composable
+private fun rememberIsTabletLandscape(): Boolean {
+    val containerSize = LocalWindowInfo.current.containerDpSize
+    return remember(containerSize) {
+        containerSize.width >= 600.dp && containerSize.width > containerSize.height
+    }
 }
 
 @Composable
@@ -227,13 +241,7 @@ private fun NewMiniPlayer(
     val layoutDirection = LocalLayoutDirection.current
     val coroutineScope = rememberCoroutineScope()
 
-    val windowInfo = LocalWindowInfo.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val isTabletLandscape =
-        remember(windowInfo.containerSize.width, configuration.orientation) {
-            (windowInfo.containerSize.width / density.density) >= 600f && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        }
+    val isTabletLandscape = rememberIsTabletLandscape()
 
     // Swipe animation state
     val offsetXAnimatable = remember { Animatable(0f) }
@@ -382,7 +390,18 @@ private fun NewMiniPlayer(
         Box(
             modifier =
                 Modifier
-                    .then(if (isTabletLandscape) Modifier.width(500.dp).align(Alignment.Center) else Modifier.fillMaxWidth())
+                    .then(
+                        if (isTabletLandscape) {
+                            // Cap at the container width so a 500dp pill can never overflow
+                            // a narrower split-screen window.
+                            Modifier
+                                .widthIn(max = 500.dp)
+                                .fillMaxWidth(0.6f)
+                                .align(Alignment.Center)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                    )
                     .height(64.dp)
                     .offset { IntOffset(offsetXAnimatable.value.roundToInt(), 0) }
                     .clip(RoundedCornerShape(32.dp))
@@ -431,67 +450,79 @@ private fun NewMiniPlayer(
                 }
                 else -> {}
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
-            ) {
-                // Play button with progress - isolated composable
-                NewMiniPlayerPlayButton(
-                    progressState = progressState,
-                    playbackState = playbackState,
-                    isCasting = isCasting,
-                    castHandler = castHandler,
-                    playerConnection = playerConnection,
-                    mediaMetadata = mediaMetadata,
-                    primaryColor = primaryColor,
-                    outlineColor = outlineColor,
-                    listenTogetherManager = listenTogetherManager,
-                    coverIsLight = coverIsLight,
-                )
+            // The row has ~190dp of fixed-width content (play button, cast badge, subscribe
+            // and favourite buttons plus their gaps). Once the window is narrower than that
+            // the song info collapsed to zero width, so decorative actions drop out first.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isNarrow = maxWidth < 260.dp
+                val showActions = maxWidth >= 320.dp
+                val outerSpacing = if (isNarrow) 8.dp else 16.dp
 
-                Spacer(modifier = Modifier.width(16.dp))
-
-                // Song info - isolated composable
-                NewMiniPlayerSongInfo(
-                    mediaMetadata = mediaMetadata,
-                    onSurfaceColor = onSurfaceColor,
-                    errorColor = errorColor,
-                    modifier = Modifier.weight(1f),
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                // Cast indicator
-                if (isCasting) {
-                    Icon(
-                        painter = painterResource(R.drawable.cast_connected),
-                        contentDescription = "Casting",
-                        tint = primaryColor,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-
-// Subscribe button - isolated composable
-                mediaMetadata?.artists?.firstOrNull()?.id?.let { artistId ->
-                    SubscribeButton(
-                        artistId = artistId,
-                        metadata = mediaMetadata!!,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    // Play button with progress - isolated composable
+                    NewMiniPlayerPlayButton(
+                        progressState = progressState,
+                        playbackState = playbackState,
+                        isCasting = isCasting,
+                        castHandler = castHandler,
+                        playerConnection = playerConnection,
+                        mediaMetadata = mediaMetadata,
                         primaryColor = primaryColor,
                         outlineColor = outlineColor,
-                        onSurfaceColor = onSurfaceColor,
+                        listenTogetherManager = listenTogetherManager,
+                        coverIsLight = coverIsLight,
                     )
-                }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(outerSpacing))
 
-// Favorite button - isolated composable
-                mediaMetadata?.let { FavoriteButton(
-                    songId = it.id,
-                    errorColor = errorColor,
-                    outlineColor = outlineColor,
-                    onSurfaceColor = onSurfaceColor,
-                )
+                    // Song info - isolated composable
+                    NewMiniPlayerSongInfo(
+                        mediaMetadata = mediaMetadata,
+                        onSurfaceColor = onSurfaceColor,
+                        errorColor = errorColor,
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    // Cast indicator
+                    if (isCasting) {
+                        Icon(
+                            painter = painterResource(R.drawable.cast_connected),
+                            contentDescription = "Casting",
+                            tint = primaryColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
+
+                    // Subscribe button - isolated composable
+                    if (showActions) {
+                        mediaMetadata?.artists?.firstOrNull()?.id?.let { artistId ->
+                            SubscribeButton(
+                                artistId = artistId,
+                                metadata = mediaMetadata!!,
+                                primaryColor = primaryColor,
+                                outlineColor = outlineColor,
+                                onSurfaceColor = onSurfaceColor,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // Favorite button - isolated composable
+                        mediaMetadata?.let {
+                            FavoriteButton(
+                                songId = it.id,
+                                errorColor = errorColor,
+                                outlineColor = outlineColor,
+                                onSurfaceColor = onSurfaceColor,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -723,13 +754,7 @@ private fun LegacyMiniPlayer(
     val layoutDirection = LocalLayoutDirection.current
     val coroutineScope = rememberCoroutineScope()
 
-    val windowInfo = LocalWindowInfo.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val isTabletLandscape =
-        remember(windowInfo.containerSize.width, configuration.orientation) {
-            (windowInfo.containerSize.width / density.density) >= 600f && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        }
+    val isTabletLandscape = rememberIsTabletLandscape()
 
     val offsetXAnimatable = remember { Animatable(0f) }
     var dragStartTime by remember { mutableLongStateOf(0L) }
@@ -753,7 +778,15 @@ private fun LegacyMiniPlayer(
     Box(
         modifier =
             modifier
-                .then(if (isTabletLandscape) Modifier.width(500.dp) else Modifier.fillMaxWidth())
+                .then(
+                if (isTabletLandscape) {
+                    Modifier
+                        .widthIn(max = 500.dp)
+                        .fillMaxWidth(0.6f)
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+            )
                 .height(MiniPlayerHeight)
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
                 .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))

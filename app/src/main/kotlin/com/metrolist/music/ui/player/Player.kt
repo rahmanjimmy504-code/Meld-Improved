@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -100,6 +101,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -137,11 +139,15 @@ import com.metrolist.music.LocalDownloadUtil
 import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
+import com.metrolist.music.constants.CompactPlayerHeightThreshold
+import com.metrolist.music.constants.CompactPlayerWidthThreshold
 import com.metrolist.music.constants.CropAlbumArtKey
+import com.metrolist.music.constants.MinArtworkHeightInCompactLayout
 import com.metrolist.music.constants.DarkModeKey
 import com.metrolist.music.constants.HidePlayerThumbnailKey
 import com.metrolist.music.constants.HideStatusBarOnFullscreenKey
 import com.metrolist.music.constants.KeepScreenOn
+import com.metrolist.music.constants.LyricsShowTranslationsKey
 import com.metrolist.music.constants.PlayerBackgroundStyle
 import com.metrolist.music.constants.PlayerBackgroundStyleKey
 import com.metrolist.music.constants.PlayerButtonsStyle
@@ -162,6 +168,7 @@ import com.metrolist.music.extensions.metadata
 import com.metrolist.music.extensions.togglePlayPause
 import com.metrolist.music.extensions.toggleRepeatMode
 import com.metrolist.music.listentogether.RoomRole
+import com.metrolist.music.lyrics.LyricsTranslationHelper
 import com.metrolist.music.models.MediaMetadata
 import com.metrolist.music.ui.component.BottomSheet
 import com.metrolist.music.ui.component.BottomSheetState
@@ -938,7 +945,26 @@ fun BottomSheetPlayer(
             )
         },
     ) {
-        val controlsContent: @Composable ColumnScope.(MediaMetadata) -> Unit = { mediaMetadata ->
+        // Compact-height layout for split-screen and small freeform windows. Fixed spacers
+        // and a tall transport row previously pushed the play/pause button off the bottom of
+        // the window instead of compressing, and the "artwork fills the rest" box collapsed
+        // to zero first, leaving no way to reach the controls.
+        //
+        // Measured from the bottom sheet's own bounds rather than the device configuration,
+        // because in multi-window the container is not the screen.
+        val containerSize = LocalWindowInfo.current.containerDpSize
+        val isCompactHeight = containerSize.height < CompactPlayerHeightThreshold
+
+        // 32dp of padding each side is comfortable on a phone and wasteful in a narrow
+        // split-screen window, where it eats a sixth of the width.
+        val horizontalPadding =
+            if (containerSize.width < CompactPlayerWidthThreshold) {
+                PlayerHorizontalPadding / 2
+            } else {
+                PlayerHorizontalPadding
+            }
+
+        val controlsContent: @Composable ColumnScope.(MediaMetadata, Boolean) -> Unit = { mediaMetadata, isCompact ->
             val playPauseRoundness by animateDpAsState(
                 targetValue = if (isPlaying) 24.dp else 36.dp,
                 animationSpec = tween(durationMillis = 90, easing = LinearEasing),
@@ -951,7 +977,7 @@ fun BottomSheetPlayer(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = PlayerHorizontalPadding),
+                        .padding(horizontal = horizontalPadding),
             ) {
                 AnimatedContent(
                     targetState = showInlineLyrics,
@@ -959,11 +985,12 @@ fun BottomSheetPlayer(
                 ) { showLyrics ->
                     if (showLyrics) {
                         Row {
+                            val buttonSize = if (isCompact) 44.dp else 56.dp
                             if (hidePlayerThumbnail) {
                                 Box(
                                     modifier =
                                         Modifier
-                                            .size(56.dp)
+                                            .size(buttonSize)
                                             .clip(RoundedCornerShape(ThumbnailCornerRadius))
                                             .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center,
@@ -984,7 +1011,7 @@ fun BottomSheetPlayer(
                                     contentScale = if (cropAlbumArt) ContentScale.Crop else ContentScale.Fit,
                                     modifier =
                                         Modifier
-                                            .size(56.dp)
+                                            .size(buttonSize)
                                             .clip(RoundedCornerShape(ThumbnailCornerRadius)),
                                 )
                             }
@@ -1366,7 +1393,7 @@ fun BottomSheetPlayer(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (isCompact) 8.dp else 24.dp))
 
             when (sliderStyle) {
                 SliderStyle.DEFAULT -> {
@@ -1394,7 +1421,7 @@ fun BottomSheetPlayer(
                         },
                         enabled = !isListenTogetherGuest,
                         colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                        modifier = Modifier.padding(horizontal = horizontalPadding),
                     )
                 }
 
@@ -1418,7 +1445,7 @@ fun BottomSheetPlayer(
                                 }
                                 sliderPosition = null
                             },
-                            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                            modifier = Modifier.padding(horizontal = horizontalPadding),
                             colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
                             isPlaying = effectiveIsPlaying,
                         )
@@ -1442,7 +1469,7 @@ fun BottomSheetPlayer(
                                 sliderPosition = null
                             },
                             colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                            modifier = Modifier.padding(horizontal = horizontalPadding),
                             isPlaying = effectiveIsPlaying,
                         )
                     }
@@ -1479,7 +1506,7 @@ fun BottomSheetPlayer(
                                 colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
                             )
                         },
-                        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                        modifier = Modifier.padding(horizontal = horizontalPadding),
                     )
                 }
             }
@@ -1492,7 +1519,7 @@ fun BottomSheetPlayer(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = PlayerHorizontalPadding + 4.dp),
+                        .padding(horizontal = horizontalPadding + 4.dp),
             ) {
                 Text(
                     text = makeTimeString(sliderPosition ?: effectivePosition),
@@ -1511,7 +1538,7 @@ fun BottomSheetPlayer(
                 )
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (isCompact) 8.dp else 24.dp))
 
             AnimatedVisibility(
                 visible = !isFullScreen,
@@ -1526,7 +1553,7 @@ fun BottomSheetPlayer(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = PlayerHorizontalPadding),
+                                    .padding(horizontal = horizontalPadding),
                         ) {
                             val backInteractionSource = remember { MutableInteractionSource() }
                             val nextInteractionSource = remember { MutableInteractionSource() }
@@ -1599,7 +1626,7 @@ fun BottomSheetPlayer(
                                     ),
                                 modifier =
                                     Modifier
-                                        .height(68.dp)
+                                        .height(if (isCompact) 56.dp else 68.dp)
                                         .weight(backButtonWeight),
                             ) {
                                 Icon(
@@ -1639,7 +1666,7 @@ fun BottomSheetPlayer(
                                     ),
                                 modifier =
                                     Modifier
-                                        .height(68.dp)
+                                        .height(if (isCompact) 56.dp else 68.dp)
                                         .weight(playPauseWeight)
                                         .focusRequester(focusRequester),
                             ) {
@@ -1691,7 +1718,7 @@ fun BottomSheetPlayer(
                                     ),
                                 modifier =
                                     Modifier
-                                        .height(68.dp)
+                                        .height(if (isCompact) 56.dp else 68.dp)
                                         .weight(nextButtonWeight),
                             ) {
                                 Icon(
@@ -1707,7 +1734,7 @@ fun BottomSheetPlayer(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = PlayerHorizontalPadding),
+                                    .padding(horizontal = horizontalPadding),
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
                                 ResizableIconButton(
@@ -1853,7 +1880,7 @@ fun BottomSheetPlayer(
                         Modifier
                             .windowInsetsPadding(
                                 WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).add(verticalWindowInsets),
-                            ).padding(bottom = 24.dp)
+                            ).padding(bottom = if (isCompactHeight) 4.dp else 24.dp)
                             .fillMaxSize(),
                 ) {
                     Box(
@@ -1898,13 +1925,13 @@ fun BottomSheetPlayer(
                                 .animateContentSize()
                                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top)),
                     ) {
-                        Spacer(Modifier.weight(1f))
+                        if (!isCompactHeight) Spacer(Modifier.weight(1f))
 
                         mediaMetadata?.let {
-                            controlsContent(it)
+                            controlsContent(it, isCompactHeight)
                         }
 
-                        Spacer(Modifier.weight(1f))
+                        if (!isCompactHeight) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -1924,7 +1951,14 @@ fun BottomSheetPlayer(
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.weight(1f),
+                        modifier =
+                            if (isCompactHeight) {
+                                // Not enough height for both artwork and controls; the
+                                // artwork is decorative, the controls are not.
+                                Modifier.height(MinArtworkHeightInCompactLayout)
+                            } else {
+                                Modifier.weight(1f)
+                            },
                     ) {
                         // Remember lambdas to prevent unnecessary recomposition
                         val currentSliderPosition by rememberUpdatedState(sliderPosition)
@@ -1953,10 +1987,10 @@ fun BottomSheetPlayer(
                     }
 
                     mediaMetadata?.let {
-                        controlsContent(it)
+                        controlsContent(it, isCompactHeight)
                     }
 
-                    Spacer(Modifier.height(30.dp))
+                    Spacer(Modifier.height(if (isCompactHeight) 8.dp else 30.dp))
                 }
             }
         }
@@ -2097,6 +2131,17 @@ fun InlineLyricsView(
                 .clip(RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
+        // Translation toggle, pinned to the lyrics pane so it is reachable without
+        // opening the overflow menu. Only offered where translating makes sense.
+        if (lyrics != null && lyrics != LyricsEntity.LYRICS_NOT_FOUND) {
+            InlineTranslationToggle(
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp),
+            )
+        }
+
         when {
             lyrics == null -> {
                 ContainedLoadingIndicator()
@@ -2130,6 +2175,53 @@ fun InlineLyricsView(
                 }
             }
         }
+    }
+}
+
+/**
+ * Show/hide translations in the lyrics pane.
+ *
+ * Visibility is a view-only preference: turning it off never deletes the cached
+ * translation, so switching back is instant and does not re-run the engine.
+ */
+@Composable
+private fun InlineTranslationToggle(modifier: Modifier = Modifier) {
+    var showTranslations by rememberPreference(LyricsShowTranslationsKey, false)
+    val hasTranslations by LyricsTranslationHelper.hasActiveTranslations.collectAsStateWithLifecycle()
+
+    // Without a cached translation, the first tap starts one rather than flipping an
+    // invisible switch. Failures (no key, no model, offline) are reported by the helper's
+    // status card, so the button never has to guess why nothing happened.
+    val onClick = {
+        if (hasTranslations) {
+            showTranslations = !showTranslations
+        } else {
+            showTranslations = true
+            LyricsTranslationHelper.triggerManualTranslation()
+        }
+    }
+
+    val active = showTranslations && hasTranslations
+    val containerColor =
+        if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+    val contentColor =
+        if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(onClick = onClick),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.translate),
+            contentDescription = stringResource(R.string.lyrics_show_translations),
+            tint = contentColor,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

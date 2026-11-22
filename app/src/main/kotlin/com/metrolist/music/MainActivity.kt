@@ -152,6 +152,7 @@ import com.metrolist.music.constants.ListenTogetherUsernameKey
 import com.metrolist.music.constants.LyricsProviderOrderKey
 import com.metrolist.music.constants.SpotifyAccessTokenKey
 import com.metrolist.music.constants.MiniPlayerBottomSpacing
+import com.metrolist.music.constants.MinWidthForNavigationRail
 import com.metrolist.music.constants.MiniPlayerHeight
 import com.metrolist.music.constants.NavigationBarAnimationSpec
 import com.metrolist.music.constants.NavigationBarHeight
@@ -831,7 +832,10 @@ class MainActivity : FragmentActivity() {
                 val isLandscape = configuration.containerDpSize.width > configuration.containerDpSize.height
                 val isTablet = configuration.containerDpSize.width >= 600.dp
 
-                val showRail = (isLandscape || isTablet) && !inSearchScreen
+                // An 80dp rail is only worth it when there is width to spare; in a narrow
+                // landscape split-screen window it stole a fifth of the content area.
+                val hasRailWidth = configuration.containerDpSize.width >= MinWidthForNavigationRail
+                val showRail = (isLandscape || isTablet) && hasRailWidth && !inSearchScreen
 
                 val navPadding =
                     if (shouldShowNavigationBar && !showRail) {
@@ -846,14 +850,23 @@ class MainActivity : FragmentActivity() {
                     label = "navBarHeight",
                 )
 
+                // The chrome (insets + nav bar + mini-player) can be taller than the whole
+                // window in a tiny freeform or 50/50 split. If collapsed exceeded expanded the
+                // sheet's progress maths divided by a negative range: isCollapsed never became
+                // true and the mini-player sat on top of the content. Clamp so the collapsed
+                // anchor is always a valid, lower anchor.
+                val collapsedPlayerBound =
+                    (
+                        bottomInset +
+                            (if (!showRail && shouldShowNavigationBar) navPadding else 0.dp) +
+                            (if (useNewMiniPlayerDesign) MiniPlayerBottomSpacing else 0.dp) +
+                            MiniPlayerHeight
+                    ).coerceAtMost(maxHeight)
+
                 val playerBottomSheetState =
                     rememberBottomSheetState(
                         dismissedBound = 0.dp,
-                        collapsedBound =
-                            bottomInset +
-                                (if (!showRail && shouldShowNavigationBar) navPadding else 0.dp) +
-                                (if (useNewMiniPlayerDesign) MiniPlayerBottomSpacing else 0.dp) +
-                                MiniPlayerHeight,
+                        collapsedBound = collapsedPlayerBound,
                         expandedBound = maxHeight,
                     )
 

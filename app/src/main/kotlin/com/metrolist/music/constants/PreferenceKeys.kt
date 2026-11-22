@@ -551,6 +551,63 @@ val RespectAgentPositioningKey = booleanPreferencesKey("respectAgentPositioning"
 val ShowIntervalIndicatorKey = booleanPreferencesKey("showIntervalIndicator")
 val ExperimentalLyricsKey = booleanPreferencesKey("experimentalLyrics")
 
+/**
+ * Whether translated lines are drawn under the originals in the lyrics view.
+ *
+ * This is a pure *view* preference: turning it off hides translations without touching
+ * the copy cached in the `lyrics` table, so toggling it back on is instant and free.
+ * Defaults to off, which matches the previous behaviour for users with no translation
+ * configured and keeps the lyrics view uncluttered for everyone else.
+ */
+val LyricsShowTranslationsKey = booleanPreferencesKey("lyricsShowTranslations")
+
+/**
+ * Which engine performs lyric translation.
+ *
+ * Kept separate from [AiProviderKey] on purpose: that list is an AI-provider picker used
+ * by Settings → AI, whereas this one also covers the on-device engine. One of
+ * [LYRICS_ENGINE_AUTOMATIC], [LYRICS_ENGINE_CLOUD] or [LYRICS_ENGINE_ON_DEVICE].
+ */
+val LyricsTranslationEngineKey = stringPreferencesKey("lyricsTranslationEngine")
+
+/**
+ * Google ML Kit needs the source language — it cannot auto-detect. Tags are written to
+ * this preference when the user starts a translation, and reused on later tracks.
+ * Empty means "not detected yet".
+ */
+val LyricsDetectedSourceLanguageKey = stringPreferencesKey("lyricsDetectedSourceLanguage")
+
+/** ML Kit has already been offered its first-run, Wi-Fi-only model download consent. */
+val LyricsOfflineModelConsentKey = booleanPreferencesKey("lyricsOfflineModelConsent")
+
+const val LYRICS_ENGINE_AUTOMATIC = "Automatic"
+const val LYRICS_ENGINE_CLOUD = "Cloud"
+const val LYRICS_ENGINE_ON_DEVICE = "OnDevice"
+
+/**
+ * Language used when the user has not picked one explicitly. Follows the device locale
+ * when the app knows that language, otherwise English.
+ *
+ * Callers should read the preference with this as the default and only fall back here.
+ *
+ * Note this is a `get()` property rather than a constant: the device locale can change
+ * while the process lives (per-app language, locale split), and every caller reads it
+ * before writing a preference, so a stale value would silently pin the wrong language.
+ */
+val DefaultTranslateLanguage: String
+    get() {
+        val locale = java.util.Locale.getDefault()
+        val tag = locale.toLanguageTag()
+        return when {
+            tag in LanguageCodeToName -> tag
+            tag.replace('_', '-') in LanguageCodeToName -> tag.replace('_', '-')
+            locale.language in LanguageCodeToName -> locale.language
+            // Languages we render (e.g. "pt-BR" blends into "pt") — try the bare code.
+            locale.language.take(2) in LanguageCodeToName -> locale.language.take(2)
+            else -> "en"
+        }
+    }
+
 val PlayerVolumeKey = floatPreferencesKey("playerVolume")
 val SleepTimerDefaultKey = floatPreferencesKey("sleepTimerDefault")
 val SleepTimerStopAfterCurrentSongKey = booleanPreferencesKey("sleepTimerStopAfterCurrentSong")
