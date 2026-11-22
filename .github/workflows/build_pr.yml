@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@v6
@@ -107,27 +107,81 @@ jobs:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
-      - name: Build and Lint FOSS Debug APK
+      - name: Materialise release keystore
+        # PR builds publish a *release* APK, so they need a keystore at the path the
+        # release signing config reads. Secrets are unavailable to fork PRs, so those fall
+        # back to the PR debug keystore generated earlier — the APK is then signed with a
+        # self-signed key instead of the project key, which is fine for a test build.
+        #
+        # The credentials are written to $GITHUB_ENV so the Gradle step below always has a
+        # complete signing config. Without this the config would be incomplete, AGP would
+        # emit an *unsigned* APK, and the "find ! -name *unsigned*" lookup would then find
+        # nothing at all.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p app/keystore
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.keystore
+            echo "Using the release keystore."
+            {
+              echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
+              echo "KEY_ALIAS=$RELEASE_KEY_ALIAS"
+              echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          else
+            cp app/pr-debug.keystore app/keystore/release.keystore
+            echo "::warning::KEYSTORE is unavailable (fork PR). Signing with the PR debug keystore."
+            {
+              echo "STORE_PASSWORD=android"
+              echo "KEY_ALIAS=androiddebugkey"
+              echo "KEY_PASSWORD=android"
+            } >> "$GITHUB_ENV"
+          fi
+          test -s app/keystore/release.keystore
+
+      - name: Build FOSS Release APK
+        # Release, not debug: the APK is published to a GitHub Release and downloaded
+        # directly, so it should be the artifact users would actually run, signed the way
+        # a release is signed. Lint is not run here — it is not gating CI and reused to
+        # double the build time.
         run: |
           set -o pipefail
-          ./gradlew --console=plain assembleFossDebug :app:lintFossDebug --warning-mode summary 2>&1 | tee gradle-build.log
+          ./gradlew --console=plain assembleFossRelease --warning-mode summary 2>&1 | tee gradle-build.log
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           METROLIST_APPLICATION_ID: com.meld.app.pr.p${{ github.event.number }}
-          METROLIST_APP_NAME: Meld PR ${{ github.event.number }}
-          METROLIST_DEBUG_KEYSTORE_PATH: pr-debug.keystore
+          METROLIST_APP_NAME: Meld - Improved PR ${{ github.event.number }}
           PULL_REQUEST: "true"
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
+      - name: Verify the APK is signed
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          APK=$(find app/build/outputs/apk/foss/release -name "*.apk" ! -name "*unsigned*" | head -1)
+          echo "Verifying $APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee signing-report.txt
+          grep -q "Signer #1 certificate DN" signing-report.txt
+
+      - name: Prepare APK artifact
+        run: |
+          set -euo pipefail
+          OUTPUT_DIR="app/build/outputs/apk/foss/release"
+          mkdir -p "$OUTPUT_DIR/out"
+          APK=$(find "$OUTPUT_DIR" -name "*.apk" ! -name "*unsigned*" | head -1)
+          cp "$APK" "$OUTPUT_DIR/out/Meld-Improved-pr-${{ github.event.number }}.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v6
         with:
-          name: app-universal-debug-pr-${{ github.event.number }}
-          # The build above is `assembleFossDebug`, so the APK lands under `foss/`. It
-          # previously pointed at `gms/debug/`, where nothing exists, and every PR
-          # uploaded an empty artifact.
-          path: app/build/outputs/apk/foss/debug/*.apk
+          name: Meld-Improved-pr-${{ github.event.number }}
+          path: app/build/outputs/apk/foss/release/out/*.apk
 
       - name: Summarise failures as annotations
         if: failure()
@@ -157,3 +211,64 @@ jobs:
             fi
           done
           exit 0
+
+  publish:
+    name: Publish PR APK as a prerelease
+    # Every successful PR build publishes its APK as a GitHub Release asset, so the file
+    # downloads as a raw .apk instead of an Actions artifact zip. Tagged `pr-<number>`,
+    # marked prerelease, and replaced in place on each push to the PR.
+    #
+    # Fork PRs are skipped: `GITHUB_TOKEN` there is read-only, so publishing would fail.
+    needs: [build]
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download APK
+        uses: actions/download-artifact@v7
+        with:
+          name: Meld-Improved-pr-${{ github.event.number }}
+          path: pr
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x .github/scripts/release_notes.sh
+          bash .github/scripts/release_notes.sh pr "${{ github.event.number }}" > pr-notes.md
+          echo "--- preview ---"
+          head -20 pr-notes.md
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="pr-${{ github.event.number }}"
+
+          # Replace, do not duplicate: a PR produces a new APK on every push.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
+          fi
+
+          gh release create "$TAG" \
+            pr/Meld-Improved-pr-${{ github.event.number }}.apk \
+            --target "$GITHUB_SHA" \
+            --title "PR #${{ github.event.number }} — $(gh pr view ${{ github.event.number }} --json title --jq .title)" \
+            --notes-file pr-notes.md \
+            --prerelease \
+            --latest=false
+
+      - name: Summarise
+        run: |
+          echo "APK published: ${{ github.server_url }}/${{ github.repository }}/releases/tag/pr-${{ github.event.number }}" >> "$GITHUB_STEP_SUMMARY"

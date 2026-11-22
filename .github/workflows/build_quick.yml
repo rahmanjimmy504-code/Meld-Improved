@@ -80,10 +80,56 @@ jobs:
           OUTPUT_DIR="app/build/outputs/apk/foss/release"
           mkdir -p "$OUTPUT_DIR/out"
           APK=$(find "$OUTPUT_DIR" -name "*.apk" ! -name "*unsigned*" | head -1)
-          cp "$APK" "$OUTPUT_DIR/out/app-universal-test-release.apk"
+          cp "$APK" "$OUTPUT_DIR/out/Meld-Improved-test.apk"
 
       - name: Upload Signed APK
         uses: actions/upload-artifact@v6
         with:
-          name: app-universal-test-release
+          name: Meld-Improved-test
           path: app/build/outputs/apk/foss/release/out/*
+
+  publish:
+    name: Publish test APK as a prerelease
+    needs: [build_quick]
+    # Manual workflow, so publishing is opt-in via the same dispatch that built it.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download APK
+        uses: actions/download-artifact@v7
+        with:
+          name: Meld-Improved-test
+          path: test
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x .github/scripts/release_notes.sh
+          bash .github/scripts/release_notes.sh nightly > test-notes.md
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="test-${GITHUB_SHA:0:7}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          gh release create "$TAG" \
+            test/Meld-Improved-test.apk \
+            --target "$GITHUB_SHA" \
+            --title "Meld - Improved test build (${GITHUB_SHA:0:7})" \
+            --notes-file test-notes.md \
+            --prerelease \
+            --latest=false
