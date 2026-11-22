@@ -21,6 +21,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    # Needed only so a failed build can post its Gradle log as a PR comment (see the
+    # "Summarise failures" step); the job itself writes nothing else.
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - uses: actions/checkout@v6
@@ -201,13 +206,17 @@ jobs:
               [ -n "$line" ] && echo "::error::$line"
             done
           }
-          for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+          # GitHub caps a check run at ~10 annotations total across the whole job, and
+          # everything emitted here shares that budget. Emitting every log's tail filled
+          # the cap with the *passing* steps' "BUILD SUCCESSFUL" lines and pushed the real
+          # error off the end, so the failing log is annotated first and the rest only
+          # gets what is left.
+          for log in gradle-build.log gradle-tests.log gradle-izzy.log; do
             [ -f "$log" ] || continue
-            errors=$(grep -E "^e: |^w: .*error|FAILED|What went wrong|Caused by:|Could not (resolve|compile|create)" "$log" | head -n 8)
+            errors=$(grep -E "^e: |^w: .*error|FAILED|What went wrong|Caused by:|Could not (resolve|compile|create)|Execution failed for" "$log" | head -n 6)
             if [ -n "$errors" ]; then
               emit "$errors"
-            else
-              emit "$(tail -n 8 "$log")"
+              break
             fi
           done
 
