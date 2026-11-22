@@ -210,7 +210,28 @@ jobs:
               emit "$(tail -n 8 "$log")"
             fi
           done
+
+          # Annotations cap out at ~10 and are lossy, and job logs redirect to blob
+          # storage that is not always reachable. A PR comment comes back through the
+          # API as plain text, so post the whole failure there too.
+          if [ -n "${GH_TOKEN:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            {
+              echo "### CI failure: $(basename "${GITHUB_JOB:-build}")"
+              echo
+              echo "\`\`\`"
+              for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
+                [ -f "$log" ] || continue
+                echo "===== $log (last 120 lines) ====="
+                tail -n 120 "$log"
+              done | tail -n 900
+              echo "\`\`\`"
+            } > ci-failure.md
+            gh pr comment "${{ github.event.number }}" --body-file ci-failure.md || true
+          fi
           exit 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
   publish:
     name: Publish PR APK as a prerelease
