@@ -82,7 +82,23 @@ jobs:
         # from every environment; annotations can.
         run: |
           set -o pipefail
-          ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test --warning-mode summary 2>&1 | tee gradle-tests.log
+          # Maven Central intermittently answers 429 to the Robolectric native runtime and
+          # fails dependency resolution before a single test runs. That is an upstream
+          # rate limit, not a defect in the change, so retry a few times with a backoff
+          # instead of going red and needing a manual re-run.
+          for attempt in 1 2 3; do
+            if ./gradlew --console=plain :app:testFossDebugUnitTest :innertube:test \
+                 --warning-mode summary 2>&1 | tee gradle-tests.log; then
+              exit 0
+            fi
+            if ! grep -q "status code 429" gradle-tests.log; then
+              echo "Failed for a reason other than rate limiting; not retrying."
+              exit 1
+            fi
+            echo "::warning::Maven Central returned 429 (attempt $attempt/3); retrying in $((attempt * 30))s."
+            sleep $((attempt * 30))
+          done
+          exit 1
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
