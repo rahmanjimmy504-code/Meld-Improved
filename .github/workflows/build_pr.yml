@@ -169,9 +169,13 @@ jobs:
         run: |
           set -euo pipefail
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          echo "apksigner: $APKSIGNER"
+          # Kept for the failure diagnostics below: these files are read in the same job,
+          # so they survive even though the job log does not come back through the API.
+          find app/build/outputs/apk -name "*.apk" -exec ls -la {} \; 2>/dev/null | tee diag-apks.txt || true
           APK=$(find app/build/outputs/apk/foss/release -name "*.apk" ! -name "*unsigned*" | head -1)
-          echo "Verifying $APK"
-          "$APKSIGNER" verify --print-certs "$APK" | tee signing-report.txt
+          echo "Verifying: ${APK:-<none found>}"
+          "$APKSIGNER" verify --print-certs "$APK" 2>&1 | tee signing-report.txt
           grep -q "Signer #1 certificate DN" signing-report.txt
 
       - name: Prepare APK artifact
@@ -229,6 +233,11 @@ jobs:
             {
               echo "### CI failure: $(basename "${GITHUB_JOB:-build}")"
               echo
+              for f in diag-apks.txt signing-report.txt; do
+                [ -f "$f" ] || continue
+                echo "===== $f ====="
+                cat "$f"
+              done
               echo "\`\`\`"
               for log in gradle-tests.log gradle-izzy.log gradle-build.log; do
                 [ -f "$log" ] || continue
