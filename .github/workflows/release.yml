@@ -127,7 +127,21 @@ jobs:
             exit 1
           fi
           mkdir -p app/keystore
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.keystore
+          # Normalise before decoding. A secret pasted with line wrapping, a trailing
+          # newline, CRLF, or a literal "\n" is still the right keystore, but `base64 -d`
+          # rejects it with a bare "invalid input" that says nothing about the cause.
+          CLEAN_KEYSTORE="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | sed 's/\\[nr]//g')"
+          if ! printf '%s' "$CLEAN_KEYSTORE" | base64 -d > app/keystore/release.keystore 2>/dev/null; then
+            # Report only the shape of the value, never its contents: a wrong length or a
+            # non-zero count of illegal characters is enough to spot a truncated or
+            # re-wrapped secret.
+            echo "::error::The KEYSTORE secret is not valid base64 after stripping whitespace."
+            echo "::error::Length after normalising: ${#CLEAN_KEYSTORE} chars — a 4 KB keystore encodes to roughly 5.5-6k."
+            echo "::error::Illegal characters: $(printf '%s' "$CLEAN_KEYSTORE" | tr -d 'A-Za-z0-9+/=' | wc -c) — must be 0."
+            echo "::error::Re-encode with: base64 -w0 release.jks | tr -d '\\r\\n' > keystore.b64"
+            echo "::error::Then: gh secret set KEYSTORE --repo <owner>/<repo> < keystore.b64"
+            exit 1
+          fi
           test -s app/keystore/release.keystore || { echo "::error::Decoded keystore is empty"; exit 1; }
 
       # No `clean`: the runner is ephemeral, so there is nothing to clean and
