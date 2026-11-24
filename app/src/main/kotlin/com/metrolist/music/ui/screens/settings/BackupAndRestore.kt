@@ -205,9 +205,14 @@ fun BackupAndRestore(
                         },
                     ),
                     Material3SettingsItem(
-                        title = { Text(stringResource(R.string.import_csv)) },
+                        title = { Text(stringResource(R.string.import_csv_from)) },
+                        description = { Text(stringResource(R.string.import_csv_from_desc)) },
                         icon = painterResource(R.drawable.playlist_add),
                         onClick = {
+                            // Spotify / Apple / Tidal / Deezer / YouTube takeout exports are
+                            // all CSV. The right columns are detected from the header rather
+                            // than assumed, and a video-id column is used directly instead of
+                            // being searched for.
                             importPlaylistFromCsv.launch(
                                 arrayOf("text/csv", "text/comma-separated-values", "application/csv", "text/plain"),
                             )
