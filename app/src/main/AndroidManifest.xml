@@ -237,6 +237,50 @@
             android:exported="false"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
 
+        <!--
+          .meld imports land here rather than on MainActivity: the intent can arrive cold from a
+          file manager, and the import must not depend on the main nav graph having composed.
+        -->
+        <activity
+            android:name=".meldformat.MeldImportActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Metrolist">
+            <!-- .meld playlist files shared from another app or a file manager -->
+            <!--
+              Deliberately NOT a generic `*/*` filter on content:// and file://. Claiming
+              every file the user opens is both a Play policy problem and a nuisance: Meld
+              would appear in the chooser for photos, PDFs and APKs. The pathPattern below
+              matches ".meld" and, because it is a suffix match, ".meld.json" as well.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\.meld" />
+                <data android:pathPattern=".*\.meld\.json" />
+            </intent-filter>
+
+            <!-- meld://import?data=... deeplinks (gzip + base64url playlist payload) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="meld"
+                    android:host="import" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".recognition.RecognitionLaunchActivity"
             android:excludeFromRecents="true"

@@ -645,7 +645,7 @@ fun PlaylistMenu(
     if (showExportDialog) {
         ExportDialog(
             onDismiss = { showExportDialog = false },
-            onShare = { format ->
+            onShare = meld@{ format ->
                 val playlistSongs =
                     songs.map { s ->
                         com.metrolist.music.db.entities.PlaylistSong(
@@ -658,6 +658,21 @@ fun PlaylistMenu(
                             song = s,
                         )
                     }
+                if (format == "meld") {
+                    // Assembling the document reads three tables and the DataStore, so it
+                    // cannot run inline on the composition thread.
+                    coroutineScope.launch {
+                        com.metrolist.music.meldformat.MeldExport.share(
+                            context = context,
+                            database = database,
+                            playlist = playlist.playlist,
+                            songs = playlistSongs,
+                            chooserTitle = exportPlaylistStr,
+                        )
+                    }
+                    showExportDialog = false
+                    return@meld
+                }
                 val result =
                     when (format) {
                         "csv" -> PlaylistExporter.exportPlaylistAsCSV(context, playlist.playlist.name, playlistSongs)
@@ -680,7 +695,7 @@ fun PlaylistMenu(
                     }
                 showExportDialog = false
             },
-            onSave = { format ->
+            onSave = meld@{ format ->
                 val playlistSongs =
                     songs.map { s ->
                         com.metrolist.music.db.entities.PlaylistSong(
@@ -693,6 +708,18 @@ fun PlaylistMenu(
                             song = s,
                         )
                     }
+                if (format == "meld") {
+                    showExportDialog = false
+                    coroutineScope.launch {
+                        com.metrolist.music.meldformat.MeldExport.save(
+                            context = context,
+                            database = database,
+                            playlist = playlist.playlist,
+                            songs = playlistSongs,
+                        )
+                    }
+                    return@meld
+                }
                 val export =
                     when (format) {
                         "csv" -> PlaylistExporter.exportPlaylistAsCSV(context, playlist.playlist.name, playlistSongs)
