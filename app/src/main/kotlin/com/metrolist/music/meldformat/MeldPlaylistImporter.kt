@@ -87,9 +87,11 @@ object MeldResolutionPlanner {
                 // 1. The user's decision is final.
                 hints.isManualOverride && ids.youtubeVideoId != null -> Strategy.MANUAL_OVERRIDE
 
-                // 2. The exporter heard this exact video.
-                ids.youtubeVideoId != null && !(wantsQobuz && qobuzEnabled && hasQobuzIdentity(ids)) ->
-                    Strategy.YOUTUBE_ID
+                // 2. The exporter heard this exact video. Unconditional: a `preferred_source`
+                //    of "qobuz" describes what the exporting device was configured for, not
+                //    which recording should be played here. Honouring it would change the
+                //    audio the sender actually heard.
+                ids.youtubeVideoId != null -> Strategy.YOUTUBE_ID
 
                 // 3. Lossless, but only when the file asked and the feature is on.
                 wantsQobuz && qobuzEnabled && hasQobuzIdentity(ids) -> Strategy.QOBUZ

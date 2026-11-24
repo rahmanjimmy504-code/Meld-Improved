@@ -226,7 +226,13 @@ class MeldResolutionPlannerTest {
 
     @Test
     fun `drops duplicates inside the incoming list too`() {
-        val incoming = listOf(track(), track(), track(title = "Different"))
+        val incoming =
+            listOf(
+                track(),
+                track(),
+                // A genuinely different video, not just a different title.
+                track(title = "Different", youtubeId = "aaaaaaaaaaa"),
+            )
 
         assertEquals(2, MeldTrackIdentity.dedupe(incoming, emptySet()).size)
     }
