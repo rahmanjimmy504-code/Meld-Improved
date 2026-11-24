@@ -227,6 +227,48 @@ class TrackMatcherTest {
     }
 
     @Test
+    fun `a perfect title with a wrong artist cannot reach the threshold alone`() {
+        // Regression: the first version weighted title 0.6 / artist 0.4 with no veto, so a
+        // karaoke upload with an exact title and an unrelated artist scored 0.662 and was
+        // accepted. Title similarity must never be sufficient on its own when both sides
+        // name a performer.
+        val score =
+            TrackMatcher.score(
+                track("Yesterday", listOf("The Beatles")),
+                candidate("cover", "Yesterday", listOf("Some Cover Band")),
+            )
+
+        assertTrue(
+            "a different artist must keep the score below MIN_SCORE, got $score",
+            score < TrackMatcher.MIN_SCORE,
+        )
+    }
+
+    @Test
+    fun `an exact title and artist still scores one`() {
+        val score =
+            TrackMatcher.score(
+                track("Yesterday", listOf("The Beatles")),
+                candidate("a", "Yesterday", listOf("The Beatles")),
+            )
+
+        assertEquals(1.0, score, 0.001)
+    }
+
+    @Test
+    fun `a missing artist does not veto the match`() {
+        // Some exports carry no artist column at all; refusing those rows would make the
+        // importer useless for them.
+        val score =
+            TrackMatcher.score(
+                track("Yesterday"),
+                candidate("a", "Yesterday", listOf("The Beatles")),
+            )
+
+        assertTrue("a missing artist must still allow a match, got $score", score >= TrackMatcher.MIN_SCORE)
+    }
+
+    @Test
     fun `stores the score on a match`() {
         val match =
             TrackMatcher.pick(

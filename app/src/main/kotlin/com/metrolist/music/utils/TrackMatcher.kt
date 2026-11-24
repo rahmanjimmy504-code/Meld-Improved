@@ -31,6 +31,12 @@ object TrackMatcher {
     /** A duration difference beyond this many seconds means it is a different recording. */
     private const val DURATION_TOLERANCE_SEC = 10
 
+    /** Artist agreement below this counts as a contradiction, not a weak match. */
+    private const val ARTIST_CONTRADICTION_BELOW = 0.5
+
+    /** Cap applied when the artists contradict, whatever the title says. */
+    private const val ARTIST_CONTRADICTION_FACTOR = 0.9
+
     /**
      * A search hit, reduced to what matching needs.
      *
@@ -64,12 +70,19 @@ object TrackMatcher {
     /**
      * Score a candidate against the imported track.
      *
-     * Weights reflect what actually distinguishes a correct match:
-     * * title similarity dominates, because it is the field every export has;
-     * * artist agreement is strong evidence against covers by unknown artists;
-     * * a matching duration rules out live/remix/radio-edit confusion;
-     * * a duration *mismatch* is penalised hard, since that is the clearest signal of a
-     *   different recording.
+     * The weights are not a straight average, because the failure that matters most is a
+     * *cover*: a karaoke or tribute upload has the exact title and a completely different
+     * artist. With a 60/40 split that scores 0.66 — comfortably above any usable threshold —
+     * so a perfect title match had to stop being sufficient on its own.
+     *
+     * Artist agreement therefore multiplies the result as well as contributing to it:
+     *
+     * * Both sides name an artist and they disagree -> at most 0.65. A title match alone is
+     *   never enough to accept a different performer, no matter how exact it is.
+     * * An artist is missing on either side -> no veto, because some exports omit it and
+     *   refusing every such row would make the importer useless.
+     * * Durations disagreeing by more than [DURATION_TOLERANCE_SEC] -> penalised, since a
+     *   different length means a different recording (live cut, extended mix, compilation).
      */
     fun score(
         track: ImportedTrack,
@@ -77,8 +90,14 @@ object TrackMatcher {
     ): Double {
         val titleScore = similarity(track.title, candidate.title)
         val artistScore = artistSimilarity(track.artists, candidate.artists)
+        val artistKnown = track.artists.any { normaliseArtist(it).isNotEmpty() } &&
+            candidate.artists.any { normaliseArtist(it).isNotEmpty() }
 
         var score = titleScore * 0.6 + artistScore * 0.4
+
+        if (artistKnown && artistScore < ARTIST_CONTRADICTION_BELOW) {
+            score *= ARTIST_CONTRADICTION_FACTOR
+        }
 
         val trackDuration = track.durationSec
         val candidateDuration = candidate.durationSec
