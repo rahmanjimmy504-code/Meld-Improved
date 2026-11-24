@@ -108,12 +108,13 @@ class MeldImportViewModel
                     QobuzMatchOverrides.decode(context.dataStore.data.first()[QobuzMatchOverridesKey])
                 }.getOrDefault(emptyMap())
 
-            return songs.flatMapTo(mutableSetOf()) { song ->
+            // Song wraps SongEntity, so the ISRC — like every other column — is one hop in.
+            return songs.flatMapTo(mutableSetOf<String>()) { song ->
                 // Same precedence as MeldTrackIdentity.strongKey, so both sides of the
                 // comparison agree on which identifier identifies a track.
                 listOfNotNull(
                     "yt:${song.id}",
-                    song.isrc?.takeIf { it.isNotBlank() }?.let { "isrc:${it.uppercase()}" },
+                    song.song.isrc?.takeIf { it.isNotBlank() }?.let { "isrc:${it.uppercase()}" },
                     spotifyByYouTubeId[song.id]?.spotifyId?.let { "sp:$it" },
                     qobuzOverrides[song.id]?.qobuzTrackId?.let { "qz:$it" },
                 )
