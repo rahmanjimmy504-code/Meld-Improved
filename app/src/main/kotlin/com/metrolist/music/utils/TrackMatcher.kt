@@ -34,8 +34,16 @@ object TrackMatcher {
     /** Artist agreement below this counts as a contradiction, not a weak match. */
     private const val ARTIST_CONTRADICTION_BELOW = 0.5
 
-    /** Cap applied when the artists contradict, whatever the title says. */
-    private const val ARTIST_CONTRADICTION_FACTOR = 0.9
+    /**
+     * Hard ceiling applied when the artists contradict, whatever the title says.
+     *
+     * A multiplier is not enough: the worst case (exact title, unrelated artist) scores
+     * 0.662, and a 0.9 factor only brings that to 0.595 — still above [MIN_SCORE]. The cap
+     * has to sit below the threshold so "different performer" can never be accepted, and
+     * the gap must exceed the 0.05 duration bonus, or a matching length would lift it back
+     * over the line.
+     */
+    private const val ARTIST_CONTRADICTION_CAP = 0.45
 
     /**
      * A search hit, reduced to what matching needs.
@@ -96,7 +104,7 @@ object TrackMatcher {
         var score = titleScore * 0.6 + artistScore * 0.4
 
         if (artistKnown && artistScore < ARTIST_CONTRADICTION_BELOW) {
-            score *= ARTIST_CONTRADICTION_FACTOR
+            score = score.coerceAtMost(ARTIST_CONTRADICTION_CAP)
         }
 
         val trackDuration = track.durationSec
