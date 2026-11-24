@@ -10,7 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.test.assertFailsWith
+import org.junit.Assert.assertThrows
 
 /**
  * Tests for the `.meld` interchange format.
@@ -115,7 +115,7 @@ class MeldPlaylistFormatTest {
     fun `rejects a document that is not a Meld playlist`() {
         val json = """{"format":"something-else","version":1,"metadata":{"title":"x"}}"""
 
-        val error = assertFailsWith<MeldFormatException> { MeldPlaylistCodec.decode(json) }
+        val error = assertThrowsMeldFormat { MeldPlaylistCodec.decode(json) }
         assertTrue(error.message!!.contains("Not a Meld playlist"))
     }
 
@@ -123,7 +123,7 @@ class MeldPlaylistFormatTest {
     fun `rejects a newer format version with an actionable message`() {
         val json = """{"format":"meld-playlist","version":99,"metadata":{"title":"x"}}"""
 
-        val error = assertFailsWith<MeldFormatException> { MeldPlaylistCodec.decode(json) }
+        val error = assertThrowsMeldFormat { MeldPlaylistCodec.decode(json) }
         assertTrue("the message must tell the user to update", error.message!!.contains("newer version"))
     }
 
@@ -174,4 +174,8 @@ class MeldPlaylistFormatTest {
         assertFalse(MeldPlaylistCodec.looksLikeMeldPlaylist("""{"hello":"world"}"""))
         assertFalse(MeldPlaylistCodec.looksLikeMeldPlaylist("not json at all"))
     }
+
+    /** JUnit 4 has no kotlin.test equivalent here, so unwrap the one exception type we throw. */
+    private fun assertThrowsMeldFormat(block: () -> Unit): MeldFormatException =
+        assertThrows(MeldFormatException::class.java) { block() }
 }

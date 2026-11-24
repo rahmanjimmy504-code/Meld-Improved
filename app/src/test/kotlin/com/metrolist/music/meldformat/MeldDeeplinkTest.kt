@@ -9,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.test.assertFailsWith
+import org.junit.Assert.assertThrows
 
 class MeldDeeplinkTest {
     private fun track(
@@ -103,17 +103,17 @@ class MeldDeeplinkTest {
 
     @Test
     fun `rejects a link with no payload`() {
-        assertFailsWith<MeldFormatException> { MeldDeeplink.decode("meld://import") }
+        assertThrows(MeldFormatException::class.java) { MeldDeeplink.decode("meld://import") }
     }
 
     @Test
     fun `rejects a link that is not ours`() {
-        assertFailsWith<MeldFormatException> { MeldDeeplink.decode("https://example.com/?data=abc") }
+        assertThrows(MeldFormatException::class.java) { MeldDeeplink.decode("https://example.com/?data=abc") }
     }
 
     @Test
     fun `rejects a payload that is not valid base64`() {
-        assertFailsWith<MeldFormatException> { MeldDeeplink.decode("meld://import?data=!!!not-base64!!!") }
+        assertThrows(MeldFormatException::class.java) { MeldDeeplink.decode("meld://import?data=!!!not-base64!!!") }
     }
 
     @Test
