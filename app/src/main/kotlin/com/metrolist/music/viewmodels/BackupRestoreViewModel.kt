@@ -52,6 +52,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import javax.inject.Inject
+import com.metrolist.music.utils.PlaylistImportDetector
 import com.metrolist.music.utils.dataStore
 
 data class BackupPreviewInfo(
@@ -520,10 +521,20 @@ class BackupRestoreViewModel @Inject constructor(
                 previewRows.addAll(rowsToPreview)
 
                 val hasHeader = lines.isNotEmpty() && lines[0].contains(",")
-                csvState = CsvImportState(
-                    previewRows = previewRows,
-                    hasHeader = hasHeader,
-                )
+                // Pre-fill the column mapping from the header instead of defaulting to
+                // "artist is column 0, title is column 1". Every service orders its columns
+                // differently, and the defaults were wrong for all of them.
+                val detected = lines.firstOrNull()?.let { PlaylistImportDetector.detectLayout(parseCsvLine(it)) }
+                csvState =
+                    CsvImportState(
+                        previewRows = previewRows,
+                        hasHeader = hasHeader,
+                        artistColumnIndex = detected?.artistColumn?.takeIf { it >= 0 } ?: 0,
+                        titleColumnIndex = detected?.titleColumn?.takeIf { it >= 0 } ?: 1,
+                        urlColumnIndex = detected?.videoIdColumn?.takeIf { it >= 0 }
+                            ?: detected?.urlColumn?.takeIf { it >= 0 }
+                            ?: -1,
+                    )
                 return csvState
             }
         }.onFailure {
@@ -557,14 +568,26 @@ class BackupRestoreViewModel @Inject constructor(
                             val title = parts[columnMapping.titleColumnIndex].trim()
                             val artistStr = parts[columnMapping.artistColumnIndex].trim()
 
-                            if (title.isNotEmpty() && artistStr.isNotEmpty()) {
+                            // The video id / URL column was previously declared on
+                            // CsvImportState and shown in the mapping dialog, but never read
+                            // here — so an export that named an exact video still went
+                            // through a fuzzy "title + artist" search and often resolved to
+                            // the wrong song. Carry it through on the Song so
+                            // PlaylistImportResolver can use it directly.
+                            val idCell =
+                                columnMapping.urlColumnIndex
+                                    .takeIf { it >= 0 && it < parts.size }
+                                    ?.let { parts[it].trim() }
+                                    ?.let { PlaylistImportDetector.extractYouTubeId(it) }
+
+                            if (title.isNotEmpty() && (artistStr.isNotEmpty() || idCell != null)) {
                                 val artists = artistStr.split(";", ",").map { it.trim() }
                                     .filter { it.isNotEmpty() }
                                     .map { ArtistEntity(id = "", name = it) }
 
                                 val mockSong = Song(
                                     song = SongEntity(
-                                        id = "",
+                                        id = idCell.orEmpty(),
                                         title = title,
                                     ),
                                     artists = artists,
