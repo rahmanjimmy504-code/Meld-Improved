@@ -6,8 +6,12 @@
 # aborts with "Unsupported platform: android arm64 LE". The Workers REST API needs nothing
 # but curl, which Termux has.
 #
+# If you would rather skip tokens entirely, create the worker in the Cloudflare dashboard
+# and paste src/index.js into its editor — same result, no API credentials. See
+# docs/meld-links.md.
+#
 # Usage:
-#   export CLOUDFLARE_API_TOKEN=...      # see docs/meld-links.md for the two permissions
+#   export CLOUDFLARE_API_TOKEN=...      # one permission: Account > Workers Scripts > Edit
 #   export CLOUDFLARE_ACCOUNT_ID=...
 #   ./cloudflare/meld-links/deploy.sh [worker-name]
 #

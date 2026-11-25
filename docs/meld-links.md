@@ -29,12 +29,34 @@ debug builds append `.debug` to the package name, so they also need their own bl
 
 ### 2. Deploy
 
+**Fastest route: make the worker in the dashboard.** Workers & Pages → Create → Worker →
+name it `meld-links` → Deploy. Then *Edit code*, paste in
+`cloudflare/meld-links/src/index.js` (with your fingerprint filled in), and Deploy again.
+Cloudflare gives you the `workers.dev` URL on that page. No token, no account ID, no CLI.
+
+Use the script below instead if you would rather not paste code into a web page.
+
 `wrangler` **does not work on Termux** — Cloudflare publishes no Android build of `workerd`,
 and it fails with `Error: Unsupported platform: android arm64 LE`. Use the REST API instead:
 
+**Pick the template, not individual permissions.** Dashboard → My Profile → API Tokens →
+Create Token → **"Edit Cloudflare Workers"** → Continue → Create. That is the whole choice;
+the template already contains the right scope, so there is nothing to tick by hand.
+
+If you would rather do it manually, one permission is enough:
+
+| Scope | Permission |
+|---|---|
+| Account → **Workers Scripts** | **Edit** |
+
+Nothing else is required — the deploy script only uploads a script and turns on its
+`workers.dev` route.
+
+Then:
+
 ```bash
-export CLOUDFLARE_API_TOKEN=...   # permissions: Workers Scripts:Edit, Account Settings:Read
-export CLOUDFLARE_ACCOUNT_ID=...
+export CLOUDFLARE_ACCOUNT_ID=...   # Workers dashboard, right-hand column
+export CLOUDFLARE_API_TOKEN=...
 ./cloudflare/meld-links/deploy.sh meld-links
 ```
 
