@@ -6,24 +6,26 @@
 package com.metrolist.music.meldformat
 
 import android.content.Context
-import androidx.lifecycle.ViewModel
 import androidx.datastore.preferences.core.edit
+import androidx.lifecycle.ViewModel
 import com.metrolist.music.constants.EnableQobuzKey
+import com.metrolist.music.constants.QobuzMatchOverridesKey
 import com.metrolist.music.db.MusicDatabase
 import com.metrolist.music.db.entities.PlaylistEntity
 import com.metrolist.music.db.entities.PlaylistSongMap
 import com.metrolist.music.db.entities.QobuzMatchEntity
 import com.metrolist.music.db.entities.SongEntity
 import com.metrolist.music.db.entities.SpotifyMatchEntity
-import com.metrolist.music.constants.QobuzMatchOverridesKey
 import com.metrolist.music.qobuz.QobuzMatchOverride
 import com.metrolist.music.qobuz.QobuzMatchOverrides
+import com.metrolist.music.utils.ImportedTrack
+import com.metrolist.music.utils.PlaylistImportResolver
 import com.metrolist.music.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 import timber.log.Timber
-import javax.inject.Inject
 
 /**
  * Materialises a planned `.meld` import into the database.
@@ -145,15 +147,24 @@ class MeldImportViewModel
             // Deduplicate against what is already in the target. Re-read here rather than
             // trusting the prepare-time count: the playlist can change while the dialog is
             // open, and inserting a duplicate is worse than a slightly stale summary.
-            val incoming =
+            // Keep plans paired with their tracks through the filter, rather than looking them
+            // up again by `position` — positions come from the file and need not be unique.
+            val keptKeys: Set<String>? =
                 if (mode == Mode.MERGE) {
-                    MeldTrackIdentity.dedupe(prepared.playlist.tracks, existingKeys(playlistId))
+                    MeldTrackIdentity
+                        .dedupe(prepared.playlist.tracks, existingKeys(playlistId))
+                        .mapNotNull { MeldTrackIdentity.strongKey(it) }
+                        .toSet()
                 } else {
-                    prepared.playlist.tracks
+                    null
                 }
 
-            val plansByTrack = prepared.plans.associateBy { it.track.position }
-            val plans = incoming.mapNotNull { plansByTrack[it.position] ?: MeldResolutionPlanner.planOne(it, qobuzEnabled = false) }
+            val plans =
+                prepared.plans.filter { plan ->
+                    // A track with no strong key is always kept: dedupe cannot prove it is
+                    // already present, and dropping it would lose a song the user wanted.
+                    keptKeys == null || plan.track.let { MeldTrackIdentity.strongKey(it) }?.let { it in keptKeys } != false
+                }
 
             val added = writeTracks(playlistId, plans)
             MeldTrims.putAll(context, added.trims)
@@ -198,10 +209,20 @@ class MeldImportViewModel
             val trims = mutableMapOf<String, MeldTrims.Trim>()
             val qobuzOverrides = mutableMapOf<String, QobuzMatchOverride>()
 
-            plans.forEach { plan ->
+            // Search is the only step that needs the network, and the resolver batches it with
+            // bounded concurrency. Doing it first, for every track that needs it, keeps the
+            // database writes that follow quick and sequential.
+            //
+            // Keyed by index rather than by `position`: positions come from the file, and a
+            // malformed one could repeat, which would silently hand two tracks the same id.
+            val toSearch = plans.withIndex().filter { needsSearch(it.value) }
+            val resolved = resolveSearched(toSearch.map { it.value.track }, onProgress = { _, _ -> })
+            val searchedIds = toSearch.mapNotNull { (index, _) -> resolved[index]?.let { index to it } }.toMap()
+
+            plans.forEachIndexed { planIndex, plan ->
                 val mediaId =
-                    resolveOne(plan, qobuzOverrides)
-                        ?: return@forEach
+                    resolveOne(plan, qobuzOverrides, searchedIds[planIndex])
+                        ?: return@forEachIndexed
 
                 database.insert(
                     PlaylistSongMap(
@@ -238,8 +259,13 @@ class MeldImportViewModel
         private suspend fun resolveOne(
             plan: MeldResolutionPlanner.Plan,
             qobuzOverrides: MutableMap<String, QobuzMatchOverride>,
+            searchedId: String?,
         ): String? {
             val track = plan.track
+
+            // Whatever the strategy, a track resolved by search only needs its row written.
+            fun fromSearch(): String? = searchedId?.let { ensureSong(it, track) }
+
             return when (plan.strategy) {
                 MeldResolutionPlanner.Strategy.MANUAL_OVERRIDE,
                 MeldResolutionPlanner.Strategy.YOUTUBE_ID,
@@ -248,9 +274,9 @@ class MeldImportViewModel
                 MeldResolutionPlanner.Strategy.QOBUZ -> {
                     val trackId = track.identifiers.qobuzTrackId
                     if (trackId == null) {
-                        // Qobuz requested but only an ISRC survived; keep the ISRC so playback
-                        // can upgrade later, and import on YouTube meanwhile.
-                        ensureSongFromSearch(track)
+                        // Qobuz was requested but only an ISRC survived; import on YouTube and
+                        // keep the ISRC on the row so playback can upgrade later.
+                        fromSearch()
                     } else {
                         val mediaId = ensureQobuzSong(trackId, track)
                         qobuzOverrides[mediaId] =
@@ -264,11 +290,31 @@ class MeldImportViewModel
 
                 MeldResolutionPlanner.Strategy.ISRC,
                 MeldResolutionPlanner.Strategy.FUZZY,
-                -> ensureSongFromSearch(track)
+                -> fromSearch()
 
                 MeldResolutionPlanner.Strategy.UNRESOLVABLE -> null
             }
         }
+
+        /**
+         * Whether a planned track will need the network.
+         *
+         * Asks the plan rather than re-deriving the rules: the strategies that resolve without
+         * a search are exactly the ones the planner already chose, so there is one definition
+         * of the priority chain and no second copy to drift out of step with it.
+         */
+        private fun needsSearch(plan: MeldResolutionPlanner.Plan): Boolean =
+            when (plan.strategy) {
+                MeldResolutionPlanner.Strategy.MANUAL_OVERRIDE,
+                MeldResolutionPlanner.Strategy.YOUTUBE_ID,
+                MeldResolutionPlanner.Strategy.UNRESOLVABLE,
+                -> false
+
+                MeldResolutionPlanner.Strategy.QOBUZ -> plan.track.identifiers.qobuzTrackId == null
+                MeldResolutionPlanner.Strategy.ISRC,
+                MeldResolutionPlanner.Strategy.FUZZY,
+                -> true
+            }
 
         /** Bind a known media id, inserting a minimal row if this install has never seen it. */
         private suspend fun ensureSong(
@@ -309,23 +355,60 @@ class MeldImportViewModel
         }
 
         /**
-         * Resolve by text against YouTube.
+         * Resolve every track that needs a search, in one batched pass.
          *
-         * This is the one place that needs the network and the search provider. It is a thin
-         * call on purpose: matching quality lives in the search backend, and duplicating the
-         * scoring logic here would give two different answers to the same question.
+         * Deliberately delegated to [PlaylistImportResolver] rather than searching here. It
+         * already does the two things this needs and that a naive `search().firstOrNull()`
+         * gets wrong: it fetches an exact video id directly instead of searching for it, and
+         * it scores search results with [TrackMatcher] instead of trusting relevance ranking.
+         * Duplicating any of that would give the same file two different answers depending on
+         * which importer opened it.
+         *
+         * Returns a map from the track's index in [tracks] to its resolved video id.
          */
-        private suspend fun ensureSongFromSearch(track: MeldTrack): String? =
-            runCatching {
-                val query = listOfNotNull(track.title, track.artist).joinToString(" ")
-                val results = com.metrolist.innertube.YouTube.search(query, com.metrolist.innertube.YouTube.SearchFilter.FILTER_SONG).getOrNull()
-                results?.items
-                    ?.filterIsInstance<com.metrolist.innertube.models.SongItem>()
-                    ?.firstOrNull()
-                    ?.id
-                    ?.let { id -> ensureSong(id, track) }
-            }.onFailure { Timber.tag(TAG).w(it, "Search failed for '${track.title}'") }
-                .getOrNull()
+        private suspend fun resolveSearched(
+            tracks: List<MeldTrack>,
+            onProgress: (completed: Int, total: Int) -> Unit,
+        ): Map<Int, String> {
+            if (tracks.isEmpty()) return emptyMap()
+
+            val imported =
+                tracks.map { track ->
+                    ImportedTrack(
+                        videoId = track.identifiers.youtubeVideoId,
+                        isrc = track.identifiers.isrc,
+                        title = track.title,
+                        artists = artistsOf(track),
+                        album = track.album,
+                        durationSec = track.durationMs?.let { (it / 1000).toInt() },
+                    )
+                }
+
+            val result =
+                runCatching {
+                    PlaylistImportResolver()
+                        .resolve(imported) { done, total, _ -> onProgress(done, total) }
+                }.onFailure { Timber.tag(TAG).w(it, "Search resolution failed") }
+                    .getOrNull() ?: return emptyMap()
+
+            // The resolver preserves input order, so the lists line up index for index.
+            return result.outcomes
+                .mapIndexedNotNull { index, outcome -> outcome.videoId?.let { index to it } }
+                .toMap()
+        }
+
+        /**
+         * Split a `.meld` artist string back into names.
+         *
+         * The exporter joins multiple artists with ", ", which is also how the CSV importers
+         * split them — so this matches what TrackMatcher expects to score against.
+         */
+        private fun artistsOf(track: MeldTrack): List<String> =
+            track.artist
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
 
         private suspend fun pinManualOverride(
             plan: MeldResolutionPlanner.Plan,

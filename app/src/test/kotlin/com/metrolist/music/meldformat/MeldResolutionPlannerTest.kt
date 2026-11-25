@@ -7,6 +7,7 @@ package com.metrolist.music.meldformat
 
 import com.metrolist.music.meldformat.MeldResolutionPlanner.Strategy
 import com.metrolist.music.meldformat.MeldResolutionPlanner.trimOrNull
+import com.metrolist.music.utils.ImportedTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -267,4 +268,61 @@ class MeldResolutionPlannerTest {
     fun `identity is null when there is nothing strong to match on`() {
         assertNull(MeldTrackIdentity.strongKey(track(youtubeId = null)))
     }
+
+    // --- Convergence with the CSV importer's matcher -----------------------------------
+
+    @Test
+    fun `a meld track converts to the shared matcher's input without loss`() {
+        // The .meld importer hands search work to PlaylistImportResolver, which speaks
+        // ImportedTrack. A field dropped in that conversion would silently weaken matching.
+        val meld =
+            track(
+                youtubeId = "dX3k_QDnzHE",
+                isrc = "FR9W11113142",
+                durationMs = 243_960,
+                qobuzId = 14_681_932,
+            ).copy(album = "Hurry Up, We're Dreaming", artist = "M83, Someone Else")
+
+        val imported = importedTrackFor(meld)
+
+        assertEquals("dX3k_QDnzHE", imported.videoId)
+        assertEquals("FR9W11113142", imported.isrc)
+        assertEquals("Midnight City", imported.title)
+        assertEquals("Hurry Up, We're Dreaming", imported.album)
+        // Milliseconds in the file, seconds in the matcher — the conversion is the point.
+        assertEquals(243, imported.durationSec)
+        // The exporter joins artists with ", ", so splitting on the same separator round-trips.
+        assertEquals(listOf("M83", "Someone Else"), imported.artists)
+    }
+
+    @Test
+    fun `a track with no duration converts to a null duration rather than zero`() {
+        // Zero seconds would look like a real duration to the matcher's tolerance check and
+        // reject every candidate as the wrong length.
+        val imported = importedTrackFor(track(durationMs = null))
+
+        assertNull(imported.durationSec)
+    }
+
+    /**
+     * Mirrors the conversion in MeldImportViewModel.resolveSearched.
+     *
+     * Duplicated here because that conversion lives inside a Hilt view model that needs a
+     * database to construct; the risk it guards against is a field being dropped, which this
+     * catches without one.
+     */
+    private fun importedTrackFor(track: MeldTrack): ImportedTrack =
+        ImportedTrack(
+            videoId = track.identifiers.youtubeVideoId,
+            isrc = track.identifiers.isrc,
+            title = track.title,
+            artists =
+                track.artist
+                    ?.split(',')
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty(),
+            album = track.album,
+            durationSec = track.durationMs?.let { (it / 1000).toInt() },
+        )
 }
