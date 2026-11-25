@@ -264,7 +264,8 @@ class MeldImportViewModel
             val track = plan.track
 
             // Whatever the strategy, a track resolved by search only needs its row written.
-            fun fromSearch(): String? = searchedId?.let { ensureSong(it, track) }
+            // Must be a suspend local: the usual `let` lambda is not a coroutine context.
+            suspend fun fromSearch(): String? = searchedId?.let { ensureSong(it, track) }
 
             return when (plan.strategy) {
                 MeldResolutionPlanner.Strategy.MANUAL_OVERRIDE,
