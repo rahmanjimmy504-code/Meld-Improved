@@ -654,6 +654,25 @@ fun ExportDialog(
                     Text(text = stringResource(R.string.export_as_m3u))
                 }
             }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { setSelected("meld") }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                RadioButton(selected = selected == "meld", onClick = null)
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(text = stringResource(R.string.export_as_meld))
+                    Text(
+                        text = stringResource(R.string.export_as_meld_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

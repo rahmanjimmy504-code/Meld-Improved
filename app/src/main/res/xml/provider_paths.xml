@@ -6,6 +6,11 @@
     <cache-path
         name="cache"
         path="." />
+    <!-- .meld playlist exports; narrowed to the one directory so the provider does not
+         advertise every cache file. -->
+    <cache-path
+        name="meld"
+        path="meld/" />
     <external-cache-path
         name="external_cache"
         path="." />

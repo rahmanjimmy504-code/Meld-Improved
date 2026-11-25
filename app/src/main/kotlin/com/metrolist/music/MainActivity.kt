@@ -1628,6 +1628,17 @@ class MainActivity : FragmentActivity() {
         val uri = intent.data ?: intent.extras?.getString(Intent.EXTRA_TEXT)?.toUri() ?: return
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
+
+        // A Meld playlist link is handled by its own Activity, which is also what the manifest
+        // filter targets. This branch exists because a link pasted into a chat app often
+        // arrives here as ACTION_VIEW on MainActivity instead.
+        if (com.metrolist.music.meldformat.MeldDeeplink.isMeldLink(uri.toString())) {
+            startActivity(
+                Intent(this, com.metrolist.music.meldformat.MeldImportActivity::class.java)
+                    .setData(uri),
+            )
+            return
+        }
         val coroutineScope = lifecycle.coroutineScope
 
         val listenCode =

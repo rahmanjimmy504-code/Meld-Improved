@@ -1237,4 +1237,27 @@
         <item quantity="other">%d files</item>
     </plurals>
     <string name="discord_information_warning">Meld uses Discord\'s public OAuth2 and Gateway APIs to share what you\'re listening to. Authorization happens through a local browser session that closes itself after capturing the code — nothing is sent to third-party servers. Your token is stored on this device in encrypted preferences and is never shared. Meld connects directly to wss://gateway.discord.gg to publish your activity, and only requests the minimum scope required (sdk.social_layer_presence).</string>
+    <string name="export_as_meld">Export as .meld</string>
+    <string name="export_as_meld_desc">Keeps YouTube, Spotify, Qobuz and ISRC ids plus your manual matches</string>
+    <string name="copy_meld_link">Copy Meld link</string>
+    <string name="meld_link_ready">Meld link ready</string>
+    <string name="meld_link_desc">Send this to anyone using Meld. The whole playlist is inside the link \u2014 no file needed.</string>
+    <string name="meld_link_length">%1$d characters</string>
+    <string name="meld_link_too_long">This playlist is too big for a link. Share it as a .meld file instead.</string>
+    <string name="meld_link_copy">Copy</string>
+    <string name="meld_link_copied">Link copied</string>
+    <string name="meld_import_title">Import Meld playlist</string>
+    <string name="meld_import_track_count">%1$d tracks</string>
+    <string name="meld_import_manual">Your pinned matches</string>
+    <string name="meld_import_exact">Exact YouTube videos</string>
+    <string name="meld_import_qobuz">Qobuz lossless</string>
+    <string name="meld_import_isrc">Matched by ISRC</string>
+    <string name="meld_import_search">Found by search</string>
+    <string name="meld_import_duplicates">Already in the playlist</string>
+    <string name="meld_import_unresolvable">%1$d could not be matched and will be left out.</string>
+    <string name="meld_import_as_new">New playlist</string>
+    <string name="meld_import_merge">Merge</string>
+    <string name="meld_import_merge_into">Merge into…</string>
+    <string name="meld_import_failed">Could not import that file</string>
+    <string name="meld_import_success">Imported %1$d tracks</string>
 </resources>
