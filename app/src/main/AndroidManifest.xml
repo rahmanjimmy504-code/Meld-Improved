@@ -268,6 +268,28 @@
                 <data android:pathPattern=".*\.meld\.json" />
             </intent-filter>
 
+            <!--
+              https://<host>/m?d=... playlist links.
+
+              The host comes from MELD_LINK_HOST (build.gradle.kts -> manifestPlaceholders).
+              It is deliberately not hardcoded: verification is per-domain and strictly
+              matched, so a stale host here fails silently, leaving a filter that claims
+              links it can never open.
+
+              When the property is unset the placeholder is empty, which produces an
+              unusable host rather than an accidental claim on somebody else's domain.
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:host="${meldLinkHost}" />
+                <data android:pathPrefix="/m" />
+            </intent-filter>
+
             <!-- meld://import?data=... deeplinks (gzip + base64url playlist payload) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

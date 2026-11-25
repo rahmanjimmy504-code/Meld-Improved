@@ -27,6 +27,18 @@ object MeldDeeplink {
     const val HOST = "import"
     const val PARAM_DATA = "data"
 
+    /**
+     * Query parameter on the `https://` form of the link.
+     *
+     * Shorter than [PARAM_DATA] because it is the form that ends up in URLs people actually
+     * paste and print as QR codes, where every character counts. Both spellings are accepted
+     * on the way in: the web landing page forwards `d`, while `meld://` uses `data`.
+     */
+    const val PARAM_DATA_WEB = "d"
+
+    /** Path the worker serves the landing page on, e.g. `https://host/m?d=…`. */
+    const val WEB_PATH = "/m"
+
     /** Where a plain link stops being reliable in chat apps and browsers. */
     const val MAX_URL_LENGTH = 2000
 
@@ -69,7 +81,36 @@ object MeldDeeplink {
     }
 
     /**
-     * Parse a `meld://import?data=...` URI.
+     * Build the shareable form of a link.
+     *
+     * Prefers `https://<host>/m?d=…` when a host is configured, because that form can be
+     * tapped in a chat app or scanned from a QR code — a `meld://` URL cannot, since nothing
+     * outside Meld resolves a custom scheme. Falls back to `meld://` when no host is set, so
+     * the feature still works before the worker exists.
+     */
+    fun encodeShareable(
+        playlist: MeldPlaylist,
+        host: String?,
+    ): EncodeResult {
+        val encoded = encode(playlist)
+
+        // Only rewrap a link that actually fits. A payload too long for a URL is too long in
+        // either form, and the host adds characters rather than removing them.
+        if (host.isNullOrBlank() || encoded !is EncodeResult.Success) return encoded
+
+        val payload = encoded.url.substringAfter("=", "")
+        if (payload.isEmpty()) return encoded
+
+        val url = "https://$host$WEB_PATH?$PARAM_DATA_WEB=$payload"
+        return if (url.length <= MAX_URL_LENGTH) {
+            EncodeResult.Success(url, encoded.rawBytes, encoded.compressedBytes)
+        } else {
+            EncodeResult.TooLong(url, url.length)
+        }
+    }
+
+    /**
+     * Parse a `meld://import?data=...` URI, or an `https://<host>/m?d=...` URL.
      *
      * @throws MeldFormatException if the URI is not ours or carries no payload.
      */
@@ -102,22 +143,45 @@ object MeldDeeplink {
     fun isMeldLink(uri: String): Boolean = extractPayload(uri) != null
 
     /**
-     * Pull the payload out, tolerating the shapes a link picks up in the wild:
-     * a trailing slash, extra parameters, and the `meld:/import` single-slash variant that
-     * Android normalises some custom schemes into.
+     * Pull the payload out of either link form.
+     *
+     * Tolerates the shapes a link picks up in the wild: a trailing slash, extra parameters,
+     * the `meld:/import` single-slash variant Android normalises some custom schemes into,
+     * and the `https://` form. Both `data` and `d` are read regardless of which form the link
+     * arrived in, because a chat app or a redirect can rewrite the scheme but not the
+     * parameter name.
      */
     private fun extractPayload(uri: String): String? {
-        if (!uri.startsWith("$SCHEME:", ignoreCase = true)) return null
-        val withoutScheme = uri.substringAfter(':')
-        val normalised = withoutScheme.trimStart('/')
-        if (!normalised.startsWith("$HOST", ignoreCase = true)) return null
+        val query =
+            when {
+                uri.startsWith("$SCHEME:", ignoreCase = true) -> {
+                    val normalised = uri.substringAfter(':').trimStart('/')
+                    if (!normalised.startsWith("$HOST", ignoreCase = true)) return null
+                    normalised.substringAfter('?', "")
+                }
 
-        val query = normalised.substringAfter('?', "")
+                // The https form. Matched loosely on purpose: the path is checked, but the
+                // host is not, because it is a build-time value and hardcoding it here would
+                // mean two places to change. Anything that reaches this app already passed
+                // the manifest filter for that host.
+                uri.startsWith("https://", ignoreCase = true) ||
+                    uri.startsWith("http://", ignoreCase = true) -> {
+                    val pathAndQuery = uri.substringAfter("://").substringAfter('/', "")
+                    val path = "/" + pathAndQuery.substringBefore('?')
+                    if (!path.trimEnd('/').equals(WEB_PATH, ignoreCase = true)) return null
+                    pathAndQuery.substringAfter('?', "")
+                }
+
+                else -> return null
+            }
+
         if (query.isEmpty()) return null
 
+        // Parameters are separated by '&', and the payload is base64url so it never contains
+        // one — splitting is safe.
         query.split('&').forEach { pair ->
             val key = pair.substringBefore('=')
-            if (key == PARAM_DATA) {
+            if (key == PARAM_DATA || key == PARAM_DATA_WEB) {
                 return pair.substringAfter('=', "").takeIf { it.isNotEmpty() }
             }
         }

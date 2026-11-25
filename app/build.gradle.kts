@@ -89,6 +89,21 @@ android {
         buildConfigField("String", "LASTFM_API_KEY", "\"$lastFmKey\"")
         buildConfigField("String", "LASTFM_SECRET", "\"$lastFmSecret\"")
         buildConfigField("String", "ARCHITECTURE", "\"universal\"")
+
+        // Host that serves Meld's /.well-known/assetlinks.json and the playlist landing page.
+        // Declared once here because the manifest filter and the link builder must agree: a
+        // mismatch means links silently never open the app. Override with a local.properties
+        // entry (MELD_LINK_HOST) or the matching env var, e.g. for a test worker.
+        //
+        // Empty disables https link handling entirely, which is the honest default until the
+        // worker is deployed and verified — a filter for a host that serves nothing is worse
+        // than no filter, because it claims links it can never open.
+        val meldLinkHost =
+            localProperties.getProperty("MELD_LINK_HOST")
+                ?: System.getenv("MELD_LINK_HOST")
+                ?: ""
+        buildConfigField("String", "MELD_LINK_HOST", "\"$meldLinkHost\"")
+        manifestPlaceholders["meldLinkHost"] = meldLinkHost
         // On-device (ML Kit) lyrics translation. Overridden per flavour: true for foss and
         // gms, false for izzy (the only F-Droid-compliant build, which must not pull in
         // proprietary Play Services dependencies).
