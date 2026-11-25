@@ -217,6 +217,12 @@
 
     <string name="import_online">Import an M3U playlist</string>
     <string name="import_csv">Import a CSV playlist</string>
+    <string name="import_csv_from">Import from another app</string>
+    <string name="import_csv_from_desc">Spotify, Apple Music, YouTube Music, Tidal or Deezer. Pick the .csv they emailed you.</string>
+    <string name="import_detected">Detected: %1$s</string>
+    <string name="import_matched">%1$d matched</string>
+    <string name="import_unmatched">%1$d could not be matched</string>
+    <string name="import_unmatched_desc">These were left out rather than guessed, so the playlist does not contain the wrong songs.</string>
     <string name="playlist_unavailable">Playlist unavailable</string>
     <string name="playlist_created_locally">YouTube sync failed. Playlist created locally.</string>
     <string name="playlist_add_local_to_synced_note">NOTE: Adding local songs to synced or remote playlists is not supported. Any other combination is valid</string>

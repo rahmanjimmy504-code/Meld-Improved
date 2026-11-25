@@ -34,8 +34,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.metrolist.innertube.YouTube
-import com.metrolist.innertube.models.SongItem
 import com.metrolist.music.LocalDatabase
 import com.metrolist.music.R
 import com.metrolist.music.constants.AddToPlaylistPosition
@@ -54,9 +52,9 @@ import com.metrolist.music.ui.component.ListDialog
 import com.metrolist.music.ui.component.ListItem
 import com.metrolist.music.ui.component.PlaylistListItem
 import com.metrolist.music.ui.component.SortHeader
+import com.metrolist.music.utils.PlaylistImportResolver
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
-import com.metrolist.music.utils.reportException
 import com.metrolist.music.viewmodels.PlaylistsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,6 +102,8 @@ fun AddToPlaylistDialogOnline(
 ) {
     val database = LocalDatabase.current
     val coroutineScope = rememberCoroutineScope()
+    // Shared across both add paths; stateless apart from its concurrency budget.
+    val resolver = remember { PlaylistImportResolver() }
     val viewStateMap = remember { mutableStateMapOf<String, ItemsPage?>() }
     val (addToPlaylistPosition) = rememberEnumPreference(
         AddToPlaylistPositionKey,
@@ -317,25 +317,24 @@ fun AddToPlaylistDialogOnline(
                                                 }
                                                 val query = "${song.title} - $allArtists"
 
-                                                YouTube.search(query, YouTube.SearchFilter.FILTER_SONG)
-                                                    .onSuccess { result ->
-                                                        val items = result.items.distinctBy { it.id }
-                                                        if (items.isNotEmpty()) {
-                                                            val firstSong = items.firstOrNull() as? SongItem
-                                                            if (firstSong != null) {
-                                                                val firstSongMedia = firstSong.toMediaMetadata()
-                                                                withContext(Dispatchers.IO) {
-                                                                    try {
-                                                                        database.insert(firstSongMedia)
-                                                                    } catch (e: Exception) {
-                                                                        Timber.tag("Exception").e(e.toString())
-                                                                    }
-                                                                    resolvedSongIds[index] = firstSong.id
-                                                                }
-                                                            }
+                                                // Use the id the import already supplied when
+                                                // there is one, otherwise search and score. The
+                                                // previous code always searched and always took
+                                                // the first hit, which is why imports landed on
+                                                // covers and live versions.
+                                                val matchedSong = resolver.let { r ->
+                                                    runCatching { r.resolveForImport(song, query) }.getOrNull()
+                                                }
+                                                if (matchedSong != null) {
+                                                    withContext(Dispatchers.IO) {
+                                                        try {
+                                                            database.insert(matchedSong.toMediaMetadata())
+                                                        } catch (e: Exception) {
+                                                            Timber.tag("Exception").e(e.toString())
                                                         }
+                                                        resolvedSongIds[index] = matchedSong.id
                                                     }
-                                                    .onFailure { reportException(it) }
+                                                }
                                             } catch (e: Exception) {
                                                 Timber.tag("ERROR").v(e.toString())
                                             } finally {
@@ -384,28 +383,22 @@ fun AddToPlaylistDialogOnline(
                                                 }
                                                 val query = "${song.title} - $allArtists"
 
-                                                YouTube.search(query, YouTube.SearchFilter.FILTER_SONG)
-                                                    .onSuccess { result ->
-                                                        val items = result.items.distinctBy { it.id }
-                                                        if (items.isNotEmpty()) {
-                                                            val firstSong = items.firstOrNull() as? SongItem
-                                                            if (firstSong != null) {
-                                                                val firstSongMedia = firstSong.toMediaMetadata()
-                                                                val firstSongEnt = firstSong.toMediaMetadata().toSongEntity()
-                                                                withContext(Dispatchers.IO) {
-                                                                    try {
-                                                                        database.insert(firstSongMedia)
-                                                                        database.query {
-                                                                            update(firstSongEnt.toggleLike())
-                                                                        }
-                                                                    } catch (e: Exception) {
-                                                                        Timber.tag("Exception").e(e.toString())
-                                                                    }
-                                                                }
+                                                val matchedSong = resolver.let { r ->
+                                                    runCatching { r.resolveForImport(song, query) }.getOrNull()
+                                                }
+                                                if (matchedSong != null) {
+                                                    val matchedEntity = matchedSong.toMediaMetadata().toSongEntity()
+                                                    withContext(Dispatchers.IO) {
+                                                        try {
+                                                            database.insert(matchedSong.toMediaMetadata())
+                                                            database.query {
+                                                                update(matchedEntity.toggleLike())
                                                             }
+                                                        } catch (e: Exception) {
+                                                            Timber.tag("Exception").e(e.toString())
                                                         }
                                                     }
-                                                    .onFailure { reportException(it) }
+                                                }
                                             } catch (e: Exception) {
                                                 Timber.tag("ERROR").v(e.toString())
                                             } finally {
