@@ -1,161 +1,90 @@
-/**
- * Meld link handler — a Cloudflare Worker.
- *
- * Serves two things on one hostname:
- *
- *   /.well-known/assetlinks.json   Android's Digital Asset Links file, which is how the app
- *                                  earns the right to open https:// links.
- *   /m?d=<payload>                 The landing page a shared playlist link lands on.
- *
- * **Why a landing page and not a redirect.** Chrome routinely ignores a 30x into an
- * `intent://` URL because no user gesture is attached to it. A page with a button always
- * works, and one page serves both short and long playlists — so there is no second code path
- * that only runs above some track count.
- *
- * **The payload is never decoded here.** It is produced by `MeldPlaylistCodec` on the device
- * and consumed by `MeldDeeplink.decode` there. Interpreting it in JavaScript would create a
- * second implementation of the format, which would drift from the Kotlin one — so this file
- * treats it as an opaque string, end to end.
- *
- * Deployed with the REST API (see docs/meld-links.md); `wrangler` cannot run on Termux
- * because Cloudflare publishes no Android build of `workerd`.
- */
+// Meld link handler. Deployed in the Cloudflare dashboard as worker.js.
+//
+// Serves:
+//   /.well-known/assetlinks.json   lets Android open https links in the app
+//   /m?d=<payload>                 landing page with an "Open in Meld" button
+//
+// Deliberately short, with no /* */ comments and one small template literal: this file gets
+// pasted into a browser editor on a phone, and long files lose their newlines on the way.
+// Keep it under ~50 lines.
 
-/** Must match `applicationId` in app/build.gradle.kts. Debug builds append ".debug". */
 const PACKAGE = "com.meld.app";
 
-/**
- * SHA-256 of the signing certificate, uppercase hex with colons.
- * Not a secret: it is public information, and it is present in every APK's signature block.
- */
-const FINGERPRINTS = [
-  "REPLACE_WITH_RELEASE_CERT_SHA256",
-];
+// Replace with the SHA-256 from `apksigner verify --print-certs`. Public info, not a secret.
+const FINGERPRINTS = ["REPLACE_WITH_RELEASE_CERT_SHA256"];
 
-const STORE_URL = `https://play.google.com/store/apps/details?id=${PACKAGE}`;
+const STORE = "https://play.google.com/store/apps/details?id=" + PACKAGE;
 
 export default {
   async fetch(request) {
     const url = new URL(request.url);
 
     if (url.pathname === "/.well-known/assetlinks.json") {
-      return assetLinks();
+      return new Response(
+        JSON.stringify([
+          {
+            relation: ["delegate_permission/common.handle_all_urls"],
+            target: {
+              namespace: "android_app",
+              package_name: PACKAGE,
+              sha256_cert_fingerprints: FINGERPRINTS,
+            },
+          },
+        ]),
+        {
+          headers: {
+            // Must be exactly this, or Android rejects the file with no on-device hint.
+            "content-type": "application/json",
+            "cache-control": "public, max-age=3600",
+          },
+        },
+      );
     }
 
     if (url.pathname === "/m" || url.pathname === "/m/") {
-      return landing(url);
-    }
+      const data = url.searchParams.get("d") || "";
 
-    // A bare visit to the root should say what this host is, not 404 — people will
-    // occasionally try it after seeing a link.
-    if (url.pathname === "/") {
-      return new Response("Meld playlist links.", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
+      // base64url only. A mangled link should 400 here, not reach the app broken.
+      if (!/^[A-Za-z0-9_-]+$/.test(data)) {
+        return new Response("No playlist in that link.", { status: 400 });
+      }
+
+      // A page, not a redirect: Chrome ignores a 30x into intent:// with no user gesture.
+      const intent =
+        "intent://import?data=" +
+        data +
+        "#Intent;scheme=meld;package=" +
+        PACKAGE +
+        ";S.browser_fallback_url=" +
+        encodeURIComponent(STORE) +
+        ";end";
+
+      const page =
+        '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">' +
+        '<title>Open in Meld</title><body style="margin:0;min-height:100vh;display:grid;' +
+        "place-items:center;background:#101014;color:#eee;text-align:center;" +
+        'font:16px/1.5 system-ui,sans-serif"><div style="padding:32px;max-width:22rem">' +
+        "<h1 style=\"font-size:1.25rem;margin:0 0 8px\">Meld playlist</h1>" +
+        '<p style="color:#98a0a8;margin:0 0 24px;font-size:.9rem">' +
+        "Open this playlist in Meld. You'll need the app installed.</p>" +
+        '<a id=b href="' +
+        intent.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
+        '" style="display:inline-block;padding:14px 28px;border-radius:999px;' +
+        'background:#7c5cff;color:#fff;text-decoration:none;font-weight:600">Open in Meld</a>' +
+        "</div><script>setTimeout(function(){try{document.getElementById('b').click()}catch(e){}},80)</script>";
+
+      return new Response(page, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          // The playlist is in the URL; don't leak it via Referer.
+          "referrer-policy": "no-referrer",
+          "cache-control": "no-store",
+        },
       });
     }
 
-    return new Response("Not found", { status: 404 });
+    return new Response("Meld playlist links.", {
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
   },
 };
-
-function assetLinks() {
-  const body = JSON.stringify([
-    {
-      relation: ["delegate_permission/common.handle_all_urls"],
-      target: {
-        namespace: "android_app",
-        package_name: PACKAGE,
-        sha256_cert_fingerprints: FINGERPRINTS,
-      },
-    },
-  ]);
-
-  return new Response(body, {
-    headers: {
-      // Must be exactly application/json; anything else (text/plain included) makes the
-      // verifier reject the file without any on-device hint.
-      "content-type": "application/json",
-      "cache-control": "public, max-age=3600",
-    },
-  });
-}
-
-function landing(url) {
-  const payload = url.searchParams.get("d");
-  if (!payload) {
-    return new Response("That link has no playlist in it.", {
-      status: 400,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
-  }
-
-  // base64url is [A-Za-z0-9_-] only, so it cannot contain '#', '&' or '/', which means it
-  // survives being placed in an intent URI unescaped. Guarded anyway: a malformed link from
-  // a mangling chat app should 400, not travel into the app as a broken payload.
-  if (!/^[A-Za-z0-9_-]+$/.test(payload)) {
-    return new Response("That link is damaged.", {
-      status: 400,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
-  }
-
-  const intentUrl =
-    `intent://import?data=${payload}` +
-    `#Intent;scheme=meld;package=${PACKAGE};` +
-    `S.browser_fallback_url=${encodeURIComponent(STORE_URL)};end`;
-
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Open in Meld</title>
-<style>
-  :root { color-scheme: dark }
-  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101014;
-       color:#eee;text-align:center;font:16px/1.5 system-ui,-apple-system,sans-serif}
-  .card{padding:32px;max-width:22rem}
-  h1{font-size:1.25rem;margin:0 0 8px;font-weight:600}
-  p{color:#98a0a8;margin:0 0 24px;font-size:.9rem}
-  a{display:inline-block;padding:14px 28px;border-radius:999px;background:#7c5cff;
-    color:#fff;text-decoration:none;font-weight:600}
-  a:active{transform:scale(.98)}
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>Meld playlist</h1>
-    <p>Open this playlist in Meld. You'll need the app installed.</p>
-    <a id="open" href="${escapeAttribute(intentUrl)}">Open in Meld</a>
-  </div>
-<script>
-  // Best effort: many browsers need the tap, so the button is the real path and this
-  // only saves a step where it is allowed.
-  setTimeout(function () {
-    try { document.getElementById("open").click(); } catch (e) {}
-  }, 80);
-</script>
-</body>
-</html>`;
-
-  return new Response(html, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      // The playlist is in the URL. Without this, anything the page touched would receive
-      // the whole payload in a Referer header.
-      "referrer-policy": "no-referrer",
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
-
-/** Escape for interpolation into an HTML attribute. */
-function escapeAttribute(value) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
