@@ -60,13 +60,23 @@ export CLOUDFLARE_API_TOKEN=...
 ./cloudflare/meld-links/deploy.sh meld-links
 ```
 
+### This deployment
+
+Deployed and verified. Host: `meld-links.rahmanjimmy504.workers.dev`
+
+Set that as `MELD_LINK_HOST` in `local.properties` to make the app emit https links:
+
+```properties
+MELD_LINK_HOST=meld-links.rahmanjimmy504.workers.dev
+```
+
 The script refuses to deploy while the fingerprint is still the placeholder, because that
 failure is silent: the app simply never opens links and nothing reports why.
 
 ### 3. Verify before touching the app
 
 ```bash
-curl -i https://meld-links.YOUR-SUBDOMAIN.workers.dev/.well-known/assetlinks.json
+curl -i https://meld-links.rahmanjimmy504.workers.dev/.well-known/assetlinks.json
 ```
 
 You want all three:
@@ -78,7 +88,7 @@ You want all three:
 Then the landing page:
 
 ```bash
-curl -s "https://meld-links.YOUR-SUBDOMAIN.workers.dev/m?d=abc" | head -5
+curl -s "https://meld-links.rahmanjimmy504.workers.dev/m?d=abc" | head -5
 ```
 
 ### 4. After the app ships with the filter

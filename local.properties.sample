@@ -10,3 +10,8 @@ LASTFM_SECRET=
 # Leave commented unless you have a token scoped to the target repository.
 # CRASH_REPORT_REPO=francescograzioso/Meld
 # CRASH_REPORT_TOKEN=
+
+# Optional: the https host that serves Meld's playlist links.
+# Leave unset to share playlists as meld:// links only, which work inside Meld but
+# cannot be tapped from a browser, chat app or QR code.
+# MELD_LINK_HOST=meld-links.rahmanjimmy504.workers.dev
