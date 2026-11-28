@@ -222,14 +222,23 @@ jobs:
 
           # Publish the certificate fingerprint where it can be found without digging
           # through this log: it is the value assetlinks.json needs, and it is public
-          # information (it ships inside every APK). The job summary shows it on the run
-          # page; the annotation makes it reachable through the API too.
-          SHA256=$(grep -oiE "sha-?256: ?[0-9a-f:]{95}" signing-report.txt | head -1 | grep -oiE "[0-9A-Fa-f:]{95}" | head -1 | tr 'a-f' 'A-F')
+          # information (it ships inside every APK). The summary shows it on the run page;
+          # the annotation makes it reachable through the API too.
+          #
+          # Printed as 64 hex characters with no separators, but assetlinks.json wants them
+          # colon-separated, so the pairs are regrouped here.
+          #
+          # `|| true` throughout, and no pipefail-sensitive pipeline: this block exists to
+          # report a value, and it must never be the reason a correctly signed build fails.
+          # It did once — an earlier version demanded 95 characters containing colons, which
+          # matched nothing, and the failed substitution took the whole step down.
+          SHA256=$(grep -oE "[0-9A-Fa-f]{64}" signing-report.txt | head -1 | tr "a-f" "A-F" || true)
           if [ -n "$SHA256" ]; then
-            echo "Signing certificate SHA-256: \`$SHA256\`" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=Signing certificate SHA-256::${SHA256}"
+            SEPARATED=$(echo "$SHA256" | sed "s/../&:/g; s/:$//")
+            echo "Signing certificate SHA-256: \`$SEPARATED\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Signing certificate SHA-256::${SEPARATED}"
           else
-            echo "::warning title=No SHA-256 found::apksigner printed no SHA-256 fingerprint"
+            echo "::warning title=No SHA-256 found::could not read a 64-character digest from apksigner output"
           fi
 
       - name: Prepare APK artifact
