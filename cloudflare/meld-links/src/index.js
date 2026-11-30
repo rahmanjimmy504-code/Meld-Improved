@@ -21,7 +21,7 @@ const PACKAGES = ["com.meld.app", "com.meld.app.test"];
 const PR_PREFIX = "com.meld.app.pr.p";
 
 // SHA-256 of the signing certificate. Public info, not a secret -- it ships in every APK.
-const FINGERPRINTS = ["REPLACE_WITH_RELEASE_CERT_SHA256"];
+const FINGERPRINTS = ["56:63:90:59:F5:AD:31:64:C4:C0:03:8A:AF:CD:F5:FB:3D:DE:C6:AA:C4:98:62:41:0D:D8:3C:AF:1F:82:39:12"];
 
 const STORE = "https://play.google.com/store/apps/details?id=com.meld.app";
 
