@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import com.metrolist.music.BuildConfig
 import com.metrolist.music.R
 import com.metrolist.music.db.MusicDatabase
 import com.metrolist.music.db.entities.PlaylistEntity
@@ -97,7 +98,9 @@ object MeldExport {
         songs: List<PlaylistSong>,
     ): MeldDeeplink.EncodeResult {
         val document = buildFor(context, database, playlist, songs)
-        val result = MeldDeeplink.encode(document)
+        // Falls back to meld:// when no worker host is configured, so this keeps working
+        // before the landing page exists.
+        val result = MeldDeeplink.encodeShareable(document, BuildConfig.MELD_LINK_HOST)
         if (result is MeldDeeplink.EncodeResult.Success) {
             copyToClipboard(context, result.url)
         }
