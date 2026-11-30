@@ -124,4 +124,85 @@ class MeldDeeplinkTest {
         assertFalse(MeldDeeplink.isMeldLink("https://open.spotify.com/track/abc"))
         assertFalse(MeldDeeplink.isMeldLink("meld://import"))
     }
+
+    // --- https form ---------------------------------------------------------------
+
+    @Test
+    fun `the shareable link uses https when a host is configured`() {
+        val encoded = MeldDeeplink.encodeShareable(playlist(5), "meld-links.example.workers.dev")
+
+        val success = encoded as MeldDeeplink.EncodeResult.Success
+        assertTrue(
+            "expected an https link, got ${success.url}",
+            success.url.startsWith("https://meld-links.example.workers.dev/m?d="),
+        )
+    }
+
+    @Test
+    fun `the shareable link falls back to meld scheme without a host`() {
+        // The feature has to keep working before the worker is deployed.
+        for (host in listOf(null, "", "   ")) {
+            val encoded = MeldDeeplink.encodeShareable(playlist(2), host)
+
+            val success = encoded as MeldDeeplink.EncodeResult.Success
+            assertTrue("host=$host gave ${success.url}", success.url.startsWith("meld://import?data="))
+        }
+    }
+
+    @Test
+    fun `an https link round-trips`() {
+        val original = playlist(4)
+        val link =
+            (MeldDeeplink.encodeShareable(original, "meld.example.workers.dev")
+                as MeldDeeplink.EncodeResult.Success).url
+
+        assertEquals(original, MeldDeeplink.decode(link))
+    }
+
+    @Test
+    fun `both query parameter spellings are accepted`() {
+        // `d` on the web form, `data` on the scheme. A redirect or a chat app can rewrite the
+        // scheme but not the parameter, so both are read in either shape.
+        val payload =
+            (MeldDeeplink.encode(playlist(3)) as MeldDeeplink.EncodeResult.Success)
+                .url.substringAfter("data=")
+
+        assertEquals(playlist(3), MeldDeeplink.decode("meld://import?data=$payload"))
+        assertEquals(playlist(3), MeldDeeplink.decode("meld://import?d=$payload"))
+        assertEquals(playlist(3), MeldDeeplink.decode("https://host.example/m?d=$payload"))
+        assertEquals(playlist(3), MeldDeeplink.decode("https://host.example/m?data=$payload"))
+    }
+
+    @Test
+    fun `an https link on the wrong path is rejected`() {
+        val payload =
+            (MeldDeeplink.encode(playlist(1)) as MeldDeeplink.EncodeResult.Success)
+                .url.substringAfter("data=")
+
+        // The landing page is the only place that carries a payload; /listen and paths like
+        // it belong to other features.
+        assertFalse(MeldDeeplink.isMeldLink("https://host.example/listen?d=$payload"))
+    }
+
+    @Test
+    fun `an https link to the right path without a payload is not a playlist link`() {
+        assertFalse(MeldDeeplink.isMeldLink("https://host.example/m"))
+    }
+
+    @Test
+    fun `a trailing slash on the https path still works`() {
+        val payload =
+            (MeldDeeplink.encode(playlist(1)) as MeldDeeplink.EncodeResult.Success)
+                .url.substringAfter("data=")
+
+        assertTrue(MeldDeeplink.isMeldLink("https://host.example/m/?d=$payload"))
+    }
+
+    @Test
+    fun `a too-long playlist stays too long in the https form`() {
+        // Rewrap should not quietly turn a failure into a success — the host adds characters.
+        val result = MeldDeeplink.encodeShareable(playlist(1200), "meld.example.workers.dev")
+
+        assertTrue("expected TooLong, got $result", result is MeldDeeplink.EncodeResult.TooLong)
+    }
 }
