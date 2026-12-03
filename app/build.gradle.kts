@@ -68,8 +68,8 @@ android {
         applicationId = applicationIdOverride ?: "com.meld.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.9.2"
+        versionCode = 30
+        versionName = "0.9.2.2"
         val baseVersionName = requireNotNull(versionName)
         buildConfigField("String", "BASE_VERSION_NAME", "\"$baseVersionName\"")
         buildCommit?.let { versionName = "$baseVersionName+$it" }
@@ -384,6 +384,7 @@ dependencies {
 
     implementation(libs.activity)
     implementation(libs.browser)
+    implementation(libs.webkit)
     implementation(libs.hilt.navigation)
     implementation(libs.datastore)
 
