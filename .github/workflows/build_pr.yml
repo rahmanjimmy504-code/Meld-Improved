@@ -197,7 +197,15 @@ jobs:
           ./gradlew --console=plain assembleFossRelease --warning-mode summary 2>&1 | tee gradle-build.log
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          METROLIST_APPLICATION_ID: com.meld.app.pr.p${{ github.event.number }}
+          # Same applicationId as the release build, not a per-PR one.
+          #
+          # assetlinks.json can only list package names that exist, and the value it holds
+          # is already deployed. A per-PR id meant every PR APK was a package the file had
+          # never heard of, so app links could never verify on a test build.
+          #
+          # Consequence, and it is a real one: installing a PR build replaces an installed
+          # release build, because they now share a package name and signing key.
+          METROLIST_APPLICATION_ID: com.meld.app
           METROLIST_APP_NAME: Meld - Improved PR ${{ github.event.number }}
           PULL_REQUEST: "true"
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}

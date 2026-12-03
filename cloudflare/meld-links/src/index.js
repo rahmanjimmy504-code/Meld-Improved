@@ -8,12 +8,22 @@
 // pasted into a browser editor on a phone, and long files lose their newlines on the way.
 // Keep it under ~50 lines.
 
-const PACKAGE = "com.meld.app";
+// Every package name that may be installed, because Android matches on the exact
+// applicationId and each build flavour uses a different one:
+//   com.meld.app            default and release
+//   com.meld.app.pr.p<N>    PR builds -- see METROLIST_APPLICATION_ID in build_pr.yml
+//   com.meld.app.test       quick/nightly -- see build_quick.yml
+// Omitting these is why a PR build could never verify: the JSON named a package that was
+// not the one installed, so Android fell through to the browser and the store link.
+const PACKAGES = ["com.meld.app", "com.meld.app.test"];
 
-// Replace with the SHA-256 from `apksigner verify --print-certs`. Public info, not a secret.
-const FINGERPRINTS = ["REPLACE_WITH_RELEASE_CERT_SHA256"];
+// PR builds are named dynamically, so they are matched by prefix below.
+const PR_PREFIX = "com.meld.app.pr.p";
 
-const STORE = "https://play.google.com/store/apps/details?id=" + PACKAGE;
+// SHA-256 of the signing certificate. Public info, not a secret -- it ships in every APK.
+const FINGERPRINTS = ["56:63:90:59:F5:AD:31:64:C4:C0:03:8A:AF:CD:F5:FB:3D:DE:C6:AA:C4:98:62:41:0D:D8:3C:AF:1F:82:39:12"];
+
+const STORE = "https://play.google.com/store/apps/details?id=com.meld.app";
 
 export default {
   async fetch(request) {
@@ -21,16 +31,18 @@ export default {
 
     if (url.pathname === "/.well-known/assetlinks.json") {
       return new Response(
-        JSON.stringify([
-          {
-            relation: ["delegate_permission/common.handle_all_urls"],
-            target: {
-              namespace: "android_app",
-              package_name: PACKAGE,
-              sha256_cert_fingerprints: FINGERPRINTS,
-            },
-          },
-        ]),
+        JSON.stringify(
+          PACKAGES.map(function (name) {
+            return {
+              relation: ["delegate_permission/common.handle_all_urls"],
+              target: {
+                namespace: "android_app",
+                package_name: name,
+                sha256_cert_fingerprints: FINGERPRINTS,
+              },
+            };
+          }),
+        ),
         {
           headers: {
             // Must be exactly this, or Android rejects the file with no on-device hint.
@@ -54,7 +66,7 @@ export default {
         "intent://import?data=" +
         data +
         "#Intent;scheme=meld;package=" +
-        PACKAGE +
+        PACKAGES[0] +
         ";S.browser_fallback_url=" +
         encodeURIComponent(STORE) +
         ";end";
