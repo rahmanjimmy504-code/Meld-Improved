@@ -37,21 +37,25 @@ import com.metrolist.music.utils.BrokenLogin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
@@ -97,6 +102,10 @@ fun SpotifyLoginScreen(navController: NavController) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var isLoading by remember { mutableStateOf(true) }
+    // The trace is shown on demand rather than always: the WebView needs the height, but
+    // there has to be *some* way to read a release-build failure without a computer.
+    var showTrace by remember { mutableStateOf(false) }
+    var traceTick by remember { mutableIntStateOf(0) }
     var isProcessing by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
     var hasError by remember { mutableStateOf(false) }
@@ -112,6 +121,18 @@ fun SpotifyLoginScreen(navController: NavController) {
                     onLongClick = navController::backToMain,
                 ) {
                     Icon(painterResource(R.drawable.arrow_back), contentDescription = null)
+                }
+            },
+            actions = {
+                // Release-build diagnostics. Long-press the title as well; the button exists
+                // because nobody discovers a long-press on a failure screen.
+                TextButton(
+                    onClick = {
+                        if (!showTrace) traceTick++
+                        showTrace = !showTrace
+                    },
+                ) {
+                    Text(if (showTrace) "Hide log" else "Log")
                 }
             },
         )
@@ -145,7 +166,7 @@ fun SpotifyLoginScreen(navController: NavController) {
                         settings.userAgentString = spotifyUserAgent
                         val requestedWithMode = installRequestedWithOverride(this)
                         BrokenLogin.i(bl, "requestedWith", BrokenLogin.kv("mode" to requestedWithMode))
-
+                        BrokenLogin.trace("start", BrokenLogin.kv("reqWith" to requestedWithMode))
 
                         /*
                          * The WebView implementation is a separate, auto-updating system package.
@@ -234,6 +255,7 @@ fun SpotifyLoginScreen(navController: NavController) {
                                 isLoading = true
                                 Timber.d("SpotifyLogin: page started: $url")
                                 BrokenLogin.i(bl, "page.started", BrokenLogin.kv("url" to BrokenLogin.shortUrl(url)))
+                                BrokenLogin.trace("open", BrokenLogin.shortUrl(url, 70))
                             }
 
                             override fun onReceivedError(
@@ -251,8 +273,18 @@ fun SpotifyLoginScreen(navController: NavController) {
                                     "method" to request?.method,
                                     "url" to BrokenLogin.shortUrl(request?.url?.toString()),
                                 )
-                                if (isMainFrame) BrokenLogin.e(bl, "page.error", details)
-                                else BrokenLogin.w(bl, "resource.error", details)
+                                if (isMainFrame) {
+                                    BrokenLogin.e(bl, "page.error", details)
+                                    BrokenLogin.trace(
+                                        "netfail",
+                                        BrokenLogin.kv(
+                                            "code" to BrokenLogin.trap(bl, "error.code2") { error?.errorCode },
+                                            "url" to BrokenLogin.shortUrl(request?.url?.toString(), 60),
+                                        ),
+                                    )
+                                } else {
+                                    BrokenLogin.w(bl, "resource.error", details)
+                                }
                             }
 
                             override fun onReceivedHttpError(
@@ -268,8 +300,20 @@ fun SpotifyLoginScreen(navController: NavController) {
                                     "mime" to errorResponse?.mimeType,
                                     "url" to BrokenLogin.shortUrl(request?.url?.toString()),
                                 )
-                                if (isMainFrame) BrokenLogin.e(bl, "page.httpError", details)
-                                else BrokenLogin.w(bl, "resource.httpError", details)
+                                // Only main-frame statuses are traced: a 400 from one background
+                                // asset is noise, a 400 on the login POST is the whole answer.
+                                if (isMainFrame) {
+                                    BrokenLogin.e(bl, "page.httpError", details)
+                                    BrokenLogin.trace(
+                                        "http",
+                                        BrokenLogin.kv(
+                                            "status" to errorResponse?.statusCode,
+                                            "url" to BrokenLogin.shortUrl(request?.url?.toString(), 60),
+                                        ),
+                                    )
+                                } else {
+                                    BrokenLogin.w(bl, "resource.httpError", details)
+                                }
                             }
 
                             override fun onReceivedSslError(
@@ -330,6 +374,25 @@ fun SpotifyLoginScreen(navController: NavController) {
                                 applyLoginLayoutFix(bl, view)
                                 probeDom(bl, view)
 
+                                // "Did we ever reach open.spotify.com, and did sp_dc arrive" is
+                                // the whole release-build diagnosis, so it goes in the trace too.
+                                BrokenLogin.trace(
+                                    "done",
+                                    BrokenLogin.kv(
+                                        "url" to BrokenLogin.shortUrl(url, 55),
+                                        "sp_dc" to BrokenLogin.redact(
+                                            BrokenLogin.trap(bl, "trace.cookies") {
+                                                CookieManager.getInstance().getCookie("https://open.spotify.com")
+                                            }?.let { raw ->
+                                                raw.split(";").mapNotNull { part ->
+                                                    val bits = part.trim().split("=", limit = 2)
+                                                    if (bits.size == 2 && bits[0].trim() == "sp_dc") bits[1] else null
+                                                }.firstOrNull()
+                                            },
+                                        ),
+                                    ),
+                                )
+
                                 if (url?.startsWith("https://open.spotify.com") == true &&
                                     tokenFetchStarted.compareAndSet(false, true)
                                 ) {
@@ -361,6 +424,8 @@ fun SpotifyLoginScreen(navController: NavController) {
                                         "redirect" to request.isRedirect,
                                     ),
                                 )
+
+                                BrokenLogin.trace("go", BrokenLogin.shortUrl(requestUrl, 70))
 
                                 if (requestUrl.startsWith("https://open.spotify.com")) {
                                     val spDc = extractSpDcCookie()
@@ -410,6 +475,7 @@ fun SpotifyLoginScreen(navController: NavController) {
                             }
                         }
 
+                        BrokenLogin.trace("load", BrokenLogin.shortUrl(SpotifyAuth.LOGIN_URL, 60))
                         loadUrl(SpotifyAuth.LOGIN_URL)
                     }
                 },
@@ -451,6 +517,61 @@ fun SpotifyLoginScreen(navController: NavController) {
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             ) {
                                 Text(stringResource(R.string.retry))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showTrace) {
+                // key(traceTick) forces a recomposition each time the panel is reopened, since
+                // the buffer itself is not observable state.
+                key(traceTick) {
+                    val lines = remember(traceTick) { BrokenLogin.traceSnapshot() }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 8.dp),
+                    ) {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Login log (${lines.size} lines)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                TextButton(
+                                    onClick = {
+                                        BrokenLogin.traceClear()
+                                        traceTick++
+                                    },
+                                ) { Text("Clear") }
+                                TextButton(onClick = { showTrace = false }) { Text("Close") }
+                            }
+                            LazyColumn(Modifier.fillMaxSize()) {
+                                if (lines.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Nothing recorded yet — open this again after the error appears.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
+                                    }
+                                }
+                                items(lines.size) { index ->
+                                    Text(
+                                        text = lines[index],
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
+                                    )
+                                }
                             }
                         }
                     }
