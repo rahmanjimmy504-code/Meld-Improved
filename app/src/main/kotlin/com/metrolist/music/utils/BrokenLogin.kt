@@ -8,6 +8,9 @@ package com.metrolist.music.utils
 import com.metrolist.music.BuildConfig
 import timber.log.Timber
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -122,6 +125,39 @@ object BrokenLogin {
         if (url == null) return "-"
         return if (url.length <= max) url else url.take(max) + "...(${url.length})"
     }
+
+    // ── On-screen trace ──────────────────────────────────────────────────────────────────
+    //
+    // Everything above is debug-only, which is useless on a phone running a release APK:
+    // the one build users actually have is the one with no diagnostics. A *release* login
+    // failure then reduces to guesswork — "Oops! Something went wrong" with no way to tell
+    // whether Spotify answered 400 on the email step, whether the page never navigated at
+    // all, or whether the trace is simply not reaching the codes we think it is.
+    //
+    // So the handful of facts that answer that question are also kept in a ring buffer and
+    // shown on screen, in every build. Deliberately tiny and value-free: hosts and paths,
+    // HTTP status codes, cookie *names*, user-agent mode. No page content, no cookie values,
+    // nothing that identifies the account.
+
+    private const val TRACE_CAPACITY = 120
+    private val trace = ArrayDeque<String>()
+
+    /** One line, newest last. Visible in release builds; see [traceSnapshot]. */
+    fun trace(op: String, details: String = "") {
+        val stamp = synchronized(SIMPLE_TIME) { SIMPLE_TIME.format(Date()) }
+        val entry = if (details.isEmpty()) "$stamp  $op" else "$stamp  $op  $details"
+        synchronized(trace) {
+            trace.addLast(entry)
+            while (trace.size > TRACE_CAPACITY) trace.removeFirst()
+        }
+        d("-", "trace/$op", details)
+    }
+
+    fun traceSnapshot(): List<String> = synchronized(trace) { trace.toList() }
+
+    fun traceClear() = synchronized(trace) { trace.clear() }
+
+    private val SIMPLE_TIME = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     // ── Trapping ─────────────────────────────────────────────────────────────────────────
 
