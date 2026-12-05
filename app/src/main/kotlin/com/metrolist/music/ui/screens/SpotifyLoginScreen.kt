@@ -165,8 +165,12 @@ fun SpotifyLoginScreen(navController: NavController) {
                         val spotifyUserAgent = WebSettings.getDefaultUserAgent(ctx)
                         settings.userAgentString = spotifyUserAgent
                         val requestedWithMode = installRequestedWithOverride(this)
+                        val netTraceMode = installNetworkTrace(this)
                         BrokenLogin.i(bl, "requestedWith", BrokenLogin.kv("mode" to requestedWithMode))
-                        BrokenLogin.trace("start", BrokenLogin.kv("reqWith" to requestedWithMode))
+                        BrokenLogin.trace(
+                            "start",
+                            BrokenLogin.kv("reqWith" to requestedWithMode, "net" to netTraceMode),
+                        )
 
                         /*
                          * The WebView implementation is a separate, auto-updating system package.
@@ -228,6 +232,16 @@ fun SpotifyLoginScreen(navController: NavController) {
                                     } else {
                                         BrokenLogin.d(bl, op, details)
                                     }
+                                    // The page's own requests never become navigations, so
+                                    // WebViewClient cannot see them. The injected script reports
+                                    // them through the console, which is the one channel a page
+                                    // cannot hide.
+                                    val text = message.message().orEmpty()
+                                    when {
+                                        text.startsWith(NET_MARKER) -> BrokenLogin.trace("jsnet", text.removePrefix(NET_MARKER))
+                                        message.messageLevel() == ConsoleMessage.MessageLevel.ERROR ->
+                                            BrokenLogin.trace("jserr", text.take(120))
+                                    }
                                 }
                                 return true
                             }
@@ -251,6 +265,9 @@ fun SpotifyLoginScreen(navController: NavController) {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 if (requestedWithMode == REQUESTED_WITH_ON_PAGE_STARTED && isSpotifyHost(url?.toUri()?.host)) {
                                     view?.evaluateJavascript(REQUESTED_WITH_OVERRIDE_JS, null)
+                                }
+                                if (netTraceMode == NET_TRACE_ON_PAGE_STARTED && isSpotifyHost(url?.toUri()?.host)) {
+                                    view?.evaluateJavascript(NETWORK_TRACE_JS, null)
                                 }
                                 isLoading = true
                                 Timber.d("SpotifyLogin: page started: $url")
@@ -1026,6 +1043,102 @@ private fun installRequestedWithOverride(webView: WebView): String =
     }
 
 private const val REQUESTED_WITH_ON_PAGE_STARTED = "pageStarted"
+
+/**
+ * Network-level tracing, injected into Spotify's pages.
+ *
+ * The login failure is invisible to every WebViewClient callback: the email step posts with
+ * `fetch`, Spotify answers with a JSON body, and the page renders its own error. No navigation
+ * happens, so there is no `onReceivedHttpError`; no main-frame error, so nothing in `onReceivedError`.
+ * The login log ends at `page.finished` and looks healthy, which is exactly what was observed.
+ *
+ * Wrapping `fetch` and `XMLHttpRequest` client-side is the only place that sees the status code
+ * and the first bytes of the response. Each request is reported back through `console.log` —
+ * the one channel a page cannot intercept — and the Kotlin side turns anything carrying
+ * [NET_MARKER] into a trace line.
+ *
+ * Recorded: method, path (query stripped, since Spotify puts tokens in it), status, and the
+ * first [NET_BODY_CHARS] characters of the body. The body is what distinguishes Spotify's own
+ * `{"error": ...}` from a captcha challenge or a redirect chain, and it is the fastest way to
+ * see which of those is happening. Nothing is recorded that identifies the account; the request
+ * bodies are not read at all, so a password cannot leak into the trace.
+ */
+private const val NET_MARKER = "meld-net "
+
+private const val NET_BODY_CHARS = 160
+
+private fun installNetworkTrace(webView: WebView): String =
+    when {
+        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) -> {
+            WebViewCompat.addDocumentStartJavaScript(webView, NETWORK_TRACE_JS, setOf("https://*.spotify.com"))
+            "documentStart"
+        }
+        else -> NET_TRACE_ON_PAGE_STARTED
+    }
+
+private const val NET_TRACE_ON_PAGE_STARTED = "pageStarted"
+
+private const val NETWORK_TRACE_JS = """
+(() => {
+  if (window.__meldNetTrace) return;
+  window.__meldNetTrace = true;
+  const MARK = '$NET_MARKER';
+  const MAX = $NET_BODY_CHARS;
+  const say = (line) => { try { console.log(MARK + line); } catch (e) {} };
+  const clip = (s) => {
+    if (s == null) return '-';
+    const t = String(s).replace(/\s+/g, ' ');
+    return t.length > MAX ? t.slice(0, MAX) + '...' : t;
+  };
+  const where = (url) => {
+    try {
+      const u = new URL(url, location.href);
+      return u.host + u.pathname;
+    } catch (e) { return String(url).slice(0, 80); }
+  };
+  const report = (method, url, status, body, err) => {
+    say(method + ' ' + where(url) + ' -> ' + status + (err ? ' err=' + err : '') + ' body=' + clip(body));
+  };
+
+  const originalFetch = window.fetch;
+  if (originalFetch) {
+    window.fetch = function (input, init) {
+      const url = (typeof input === 'string') ? input : (input && input.url) || '';
+      const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      return originalFetch.apply(this, arguments).then((response) => {
+        try {
+          response.clone().text().then((text) => report(method, url, response.status, text, null))
+            .catch(() => report(method, url, response.status, '<unreadable>', null));
+        } catch (e) {
+          report(method, url, response.status, '<clone-failed>', null);
+        }
+        return response;
+      }).catch((error) => {
+        report(method, url, 'FAILED', '-', (error && error.message) || error);
+        throw error;
+      });
+    };
+  }
+
+  const open = XMLHttpRequest.prototype.open;
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.__meldMethod = String(method || 'GET').toUpperCase();
+    this.__meldUrl = url;
+    return open.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function () {
+    const self = this;
+    this.addEventListener('loadend', () => {
+      let body;
+      try { body = self.responseType === '' || self.responseType === 'text' ? self.responseText : '<' + self.responseType + '>'; }
+      catch (e) { body = '<unreadable>'; }
+      report(self.__meldMethod || 'GET', self.__meldUrl, self.status, body, null);
+    });
+    return send.apply(this, arguments);
+  };
+})();
+"""
 
 /** Sets `X-Requested-With: XMLHttpRequest` on the page's same-origin fetch and XHR requests. */
 private const val REQUESTED_WITH_OVERRIDE_JS = """
